@@ -1,8 +1,9 @@
 const cron = require("node-cron");
-const prisma = require("../config/db");
+const db = require("../config/db");
 const env = require("../config/env");
 const logger = require("../utils/logger");
 const { createNotification } = require("../services/notification.service");
+const { generateId } = require("../utils/id");
 
 function utcDayBounds(offsetDays = 0) {
   const d = new Date();
@@ -18,39 +19,35 @@ async function runOverdueAndDueSoonCheck() {
   const { start: todayStart } = utcDayBounds(0);
   const { end: tomorrowEnd } = utcDayBounds(1);
 
-  const overdueCandidates = await prisma.borrowRequest.findMany({
-    where: {
-      status: "BORROWED",
-      dueDate: { lt: todayStart }
-    },
-    include: {
-      item: { select: { id: true, title: true } },
-      borrower: { select: { id: true, fullName: true, email: true } },
-      owner: { select: { id: true, fullName: true, email: true } }
-    }
-  });
+  const overdueRes = await db.query(
+    `SELECT br.*,
+            i.\`title\` AS itemTitle,
+            b.\`fullName\` AS borrowerName, b.\`email\` AS borrowerEmail,
+            o.\`fullName\` AS ownerName, o.\`email\` AS ownerEmail
+     FROM \`BorrowRequest\` br
+     JOIN \`Item\` i ON i.\`id\` = br.\`itemId\`
+     JOIN \`User\` b ON b.\`id\` = br.\`borrowerId\`
+     JOIN \`User\` o ON o.\`id\` = br.\`ownerId\`
+     WHERE br.\`status\` = 'BORROWED' AND br.\`dueDate\` < ?`,
+    [todayStart]
+  );
 
   let markedOverdueCount = 0;
 
-  for (const br of overdueCandidates) {
-    await prisma.$transaction(async (tx) => {
-      await tx.borrowRequest.update({
-        where: { id: br.id },
-        data: {
-          status: "OVERDUE",
-          overdueNotifiedAt: new Date()
-        }
-      });
+  for (const br of overdueRes.rows) {
+    await db.withTransaction(async (client) => {
+      await client.query(
+        `UPDATE \`BorrowRequest\`
+         SET \`status\` = 'OVERDUE', \`overdueNotifiedAt\` = CURRENT_TIMESTAMP(3), \`updatedAt\` = CURRENT_TIMESTAMP(3)
+         WHERE \`id\` = ?`,
+        [br.id]
+      );
 
-      await tx.borrowStatusHistory.create({
-        data: {
-          borrowRequestId: br.id,
-          fromStatus: "BORROWED",
-          toStatus: "OVERDUE",
-          changedById: null,
-          note: "Automatically marked overdue after due date passed."
-        }
-      });
+      await client.query(
+        `INSERT INTO \`BorrowStatusHistory\` (\`id\`, \`borrowRequestId\`, \`fromStatus\`, \`toStatus\`, \`changedById\`, \`note\`)
+         VALUES (?, ?, 'BORROWED', 'OVERDUE', NULL, 'Automatically marked overdue after due date passed.')`,
+        [generateId("bsh"), br.id]
+      );
     });
 
     await Promise.all([
@@ -58,52 +55,53 @@ async function runOverdueAndDueSoonCheck() {
         userId: br.borrowerId,
         type: "OVERDUE",
         title: "Borrowed Item Overdue",
-        message: `"${br.item.title}" is overdue. Please return it to ${br.owner.fullName} immediately.`,
+        message: `"${br.itemTitle}" is overdue. Please return it to ${br.ownerName} immediately.`,
         link: "returns.html",
-        emailTo: br.borrower.email
+        emailTo: br.borrowerEmail
       }),
       createNotification({
         userId: br.ownerId,
         type: "OVERDUE",
         title: "Lent Item Overdue",
-        message: `"${br.item.title}" borrowed by ${br.borrower.fullName} is past its due date.`,
+        message: `"${br.itemTitle}" borrowed by ${br.borrowerName} is past its due date.`,
         link: "returns.html",
-        emailTo: br.owner.email
+        emailTo: br.ownerEmail
       })
     ]);
 
     markedOverdueCount += 1;
   }
 
-  const dueSoonCandidates = await prisma.borrowRequest.findMany({
-    where: {
-      status: "BORROWED",
-      dueSoonNotifiedAt: null,
-      dueDate: {
-        gte: todayStart,
-        lte: tomorrowEnd
-      }
-    },
-    include: {
-      item: { select: { id: true, title: true } },
-      borrower: { select: { id: true, fullName: true, email: true } }
-    }
-  });
+  const dueSoonRes = await db.query(
+    `SELECT br.*,
+            i.\`title\` AS itemTitle,
+            b.\`email\` AS borrowerEmail
+     FROM \`BorrowRequest\` br
+     JOIN \`Item\` i ON i.\`id\` = br.\`itemId\`
+     JOIN \`User\` b ON b.\`id\` = br.\`borrowerId\`
+     WHERE br.\`status\` = 'BORROWED'
+       AND br.\`dueSoonNotifiedAt\` IS NULL
+       AND br.\`dueDate\` >= ?
+       AND br.\`dueDate\` <= ?`,
+    [todayStart, tomorrowEnd]
+  );
 
   let dueSoonNotifiedCount = 0;
-  for (const br of dueSoonCandidates) {
-    await prisma.borrowRequest.update({
-      where: { id: br.id },
-      data: { dueSoonNotifiedAt: new Date() }
-    });
+  for (const br of dueSoonRes.rows) {
+    await db.query(
+      `UPDATE \`BorrowRequest\`
+       SET \`dueSoonNotifiedAt\` = CURRENT_TIMESTAMP(3), \`updatedAt\` = CURRENT_TIMESTAMP(3)
+       WHERE \`id\` = ?`,
+      [br.id]
+    );
 
     await createNotification({
       userId: br.borrowerId,
       type: "DUE_SOON",
       title: "Return Due Soon",
-      message: `Reminder: "${br.item.title}" is due back by ${new Date(br.dueDate).toISOString().slice(0, 10)}.`,
+      message: `Reminder: "${br.itemTitle}" is due back by ${new Date(br.dueDate).toISOString().slice(0, 10)}.`,
       link: "returns.html",
-      emailTo: br.borrower.email
+      emailTo: br.borrowerEmail
     });
 
     dueSoonNotifiedCount += 1;
@@ -132,4 +130,3 @@ module.exports = {
   runOverdueAndDueSoonCheck,
   startOverdueCronJob
 };
-

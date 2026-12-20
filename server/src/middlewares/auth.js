@@ -1,4 +1,4 @@
-const prisma = require("../config/db");
+const db = require("../config/db");
 const AppError = require("../utils/AppError");
 const { ACCESS_COOKIE_NAME } = require("../utils/cookies");
 const { verifyAccessToken } = require("../utils/jwt");
@@ -16,19 +16,21 @@ function extractAccessToken(req) {
 
 async function resolveUserFromToken(token) {
   const payload = verifyAccessToken(token);
-  const user = await prisma.user.findFirst({
-    where: {
-      id: payload.sub,
-      deletedAt: null
-    }
-  });
+  const { rows } = await db.query(
+    `SELECT * FROM \`User\` WHERE \`id\` = ? AND \`deletedAt\` IS NULL LIMIT 1`,
+    [payload.sub]
+  );
+  const user = rows[0];
   if (!user) {
     throw new AppError("Account not found.", 401);
   }
   if (!user.isActive) {
     throw new AppError("Your account has been deactivated. Contact an administrator.", 403);
   }
-  return user;
+  return {
+    ...user,
+    isActive: Boolean(user.isActive)
+  };
 }
 
 async function authenticate(req, _res, next) {
@@ -74,4 +76,3 @@ module.exports = {
   optionalAuth,
   requireRole
 };
-

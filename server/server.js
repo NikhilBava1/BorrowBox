@@ -1,6 +1,6 @@
 const app = require("./app");
 const env = require("./src/config/env");
-const prisma = require("./src/config/db");
+const db = require("./src/config/db");
 const logger = require("./src/utils/logger");
 const { startOverdueCronJob } = require("./src/jobs/overdue.job");
 
@@ -9,10 +9,10 @@ let cronTask = null;
 
 async function start() {
   try {
-    await prisma.$connect();
-    logger.info("Connected to PostgreSQL via Prisma");
+    await db.connect();
+    logger.info("Connected to MySQL via mysql2");
   } catch (error) {
-    logger.error("Failed to connect to PostgreSQL", { error: error.message });
+    logger.error("Failed to connect to MySQL", { error: error.message });
     process.exit(1);
   }
 
@@ -33,11 +33,11 @@ async function shutdown(signal) {
   }
   if (server) {
     server.close(async () => {
-      await prisma.$disconnect();
+      await db.disconnect();
       process.exit(0);
     });
   } else {
-    await prisma.$disconnect();
+    await db.disconnect();
     process.exit(0);
   }
 }

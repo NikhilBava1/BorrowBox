@@ -1,9 +1,10 @@
-const prisma = require("../config/db");
+const db = require("../config/db");
 const AppError = require("../utils/AppError");
 const { PRISMA_TO_BORROW_STATUS } = require("../utils/enumMappers");
 const { createNotification } = require("./notification.service");
 const { recalculateUserReputation } = require("../utils/reputation");
-const { serializeItem } = require("./item.service");
+const { serializeItem, attachImagesToItems } = require("./item.service");
+const { generateId } = require("../utils/id");
 
 const BLOCKING_BOOKING_STATUSES = ["APPROVED", "BORROWED", "RETURN_REQUESTED", "OVERDUE"];
 
@@ -42,8 +43,8 @@ function serializeParty(user) {
     college: user.college,
     avatarUrl: user.avatarUrl || null,
     avatarColor: user.avatarColor,
-    rating: user.rating,
-    reliabilityScore: user.reliabilityScore
+    rating: Number(user.rating || 0),
+    reliabilityScore: Number(user.reliabilityScore ?? 100)
   };
 }
 
@@ -65,9 +66,7 @@ function serializeBorrowing(br) {
     returnConditionNote: br.returnConditionNote || "",
     status,
     rawStatus: br.status,
-    hasBorrowerReviewed: Array.isArray(br.reviews)
-      ? br.reviews.some((r) => r.reviewerId === br.borrowerId)
-      : false,
+    hasBorrowerReviewed: Boolean(br.hasBorrowerReviewed),
     item: br.item ? serializeItem(br.item) : undefined,
     borrower: br.borrower ? serializeParty(br.borrower) : undefined,
     owner: br.owner ? serializeParty(br.owner) : undefined,
@@ -76,30 +75,73 @@ function serializeBorrowing(br) {
   };
 }
 
-const BORROWING_INCLUDE = {
-  item: {
-    include: {
-      images: true,
-      owner: true
-    }
-  },
-  borrower: true,
-  owner: true,
-  reviews: {
-    select: { reviewerId: true }
-  }
-};
+async function hydrateBorrowings(rows, client = db) {
+  if (!rows.length) return [];
 
-async function findOverlappingBooking(tx, itemId, startDate, endDate, excludeId = null) {
-  return tx.borrowRequest.findFirst({
-    where: {
-      itemId,
-      ...(excludeId ? { id: { not: excludeId } } : {}),
-      status: { in: BLOCKING_BOOKING_STATUSES },
-      startDate: { lte: endDate },
-      expectedReturnDate: { gte: startDate }
+  const itemIds = [...new Set(rows.map((r) => r.itemId))];
+  const userIds = [...new Set(rows.flatMap((r) => [r.borrowerId, r.ownerId]))];
+  const borrowIds = rows.map((r) => r.id);
+
+  const itemsRes = await client.query(`SELECT * FROM \`Item\` WHERE \`id\` IN (?)`, [itemIds]);
+  const usersRes = await client.query(`SELECT * FROM \`User\` WHERE \`id\` IN (?)`, [userIds]);
+  const reviewsRes = await client.query(
+    `SELECT \`borrowRequestId\`, \`reviewerId\` FROM \`Review\` WHERE \`borrowRequestId\` IN (?)`,
+    [borrowIds]
+  );
+
+  const userMap = new Map(usersRes.rows.map((u) => [u.id, u]));
+  const itemsWithOwner = itemsRes.rows.map((it) => ({
+    ...it,
+    owner: userMap.get(it.ownerId)
+  }));
+  const hydratedItems = await attachImagesToItems(itemsWithOwner, client);
+  const itemMap = new Map(hydratedItems.map((it) => [it.id, it]));
+
+  const reviewerSetByBorrow = new Map();
+  for (const rev of reviewsRes.rows) {
+    if (!reviewerSetByBorrow.has(rev.borrowRequestId)) {
+      reviewerSetByBorrow.set(rev.borrowRequestId, new Set());
     }
-  });
+    reviewerSetByBorrow.get(rev.borrowRequestId).add(rev.reviewerId);
+  }
+
+  return rows.map((r) => ({
+    ...r,
+    item: itemMap.get(r.itemId),
+    borrower: userMap.get(r.borrowerId),
+    owner: userMap.get(r.ownerId),
+    hasBorrowerReviewed: reviewerSetByBorrow.get(r.id)?.has(r.borrowerId) || false
+  }));
+}
+
+async function hydrateBorrowingById(id, client = db) {
+  const { rows } = await client.query(
+    `SELECT * FROM \`BorrowRequest\` WHERE \`id\` = ? LIMIT 1`,
+    [id]
+  );
+  if (!rows.length) return null;
+  const hydrated = await hydrateBorrowings(rows, client);
+  return hydrated[0];
+}
+
+async function findOverlappingBooking(client, itemId, startDate, endDate, excludeId = null) {
+  const params = [itemId, BLOCKING_BOOKING_STATUSES, endDate, startDate];
+  let excludeSQL = "";
+  if (excludeId) {
+    params.push(excludeId);
+    excludeSQL = ` AND \`id\` <> ?`;
+  }
+
+  const { rows } = await client.query(
+    `SELECT \`id\` FROM \`BorrowRequest\`
+     WHERE \`itemId\` = ?
+       AND \`status\` IN (?)
+       AND \`startDate\` <= ?
+       AND \`expectedReturnDate\` >= ?${excludeSQL}
+     LIMIT 1`,
+    params
+  );
+  return rows[0] || null;
 }
 
 async function createRequest(borrower, input) {
@@ -119,14 +161,18 @@ async function createRequest(borrower, input) {
     ]);
   }
 
-  const item = await prisma.item.findFirst({
-    where: {
-      id: input.itemId,
-      deletedAt: null,
-      owner: { deletedAt: null, isActive: true }
-    },
-    include: { owner: true }
-  });
+  const itemRes = await db.query(
+    `SELECT i.*, u.\`email\` AS ownerEmail, u.\`fullName\` AS ownerFullName
+     FROM \`Item\` i
+     JOIN \`User\` u ON u.\`id\` = i.\`ownerId\`
+     WHERE i.\`id\` = ?
+       AND i.\`deletedAt\` IS NULL
+       AND u.\`deletedAt\` IS NULL
+       AND u.\`isActive\` = 1
+     LIMIT 1`,
+    [input.itemId]
+  );
+  const item = itemRes.rows[0];
 
   if (!item) {
     throw new AppError("Item not found.", 404);
@@ -167,7 +213,7 @@ async function createRequest(borrower, input) {
     );
   }
 
-  const overlap = await findOverlappingBooking(prisma, item.id, startDate, expectedReturnDate);
+  const overlap = await findOverlappingBooking(db, item.id, startDate, expectedReturnDate);
   if (overlap) {
     throw new AppError(
       "These dates overlap with an approved or active borrowing. Please choose different dates.",
@@ -175,34 +221,28 @@ async function createRequest(borrower, input) {
     );
   }
 
-  const created = await prisma.$transaction(async (tx) => {
-    const br = await tx.borrowRequest.create({
-      data: {
-        itemId: item.id,
-        borrowerId: borrower.id,
-        ownerId: item.ownerId,
-        startDate,
-        expectedReturnDate,
-        message: input.message || null,
-        status: "PENDING",
-        statusHistory: {
-          create: {
-            fromStatus: null,
-            toStatus: "PENDING",
-            changedById: borrower.id,
-            note: "Borrow request submitted."
-          }
-        }
-      },
-      include: BORROWING_INCLUDE
-    });
+  const borrowId = generateId("req");
+  const created = await db.withTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO \`BorrowRequest\` (
+        \`id\`, \`itemId\`, \`borrowerId\`, \`ownerId\`, \`startDate\`, \`expectedReturnDate\`,
+        \`message\`, \`status\`, \`updatedAt\`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', CURRENT_TIMESTAMP(3))`,
+      [borrowId, item.id, borrower.id, item.ownerId, startDate, expectedReturnDate, input.message || null]
+    );
 
-    await tx.item.update({
-      where: { id: item.id },
-      data: { requestCount: { increment: 1 } }
-    });
+    await client.query(
+      `INSERT INTO \`BorrowStatusHistory\` (\`id\`, \`borrowRequestId\`, \`fromStatus\`, \`toStatus\`, \`changedById\`, \`note\`)
+       VALUES (?, ?, NULL, 'PENDING', ?, 'Borrow request submitted.')`,
+      [generateId("bsh"), borrowId, borrower.id]
+    );
 
-    return br;
+    await client.query(
+      `UPDATE \`Item\` SET \`requestCount\` = \`requestCount\` + 1, \`updatedAt\` = CURRENT_TIMESTAMP(3) WHERE \`id\` = ?`,
+      [item.id]
+    );
+
+    return hydrateBorrowingById(borrowId, client);
   });
 
   await createNotification({
@@ -211,104 +251,131 @@ async function createRequest(borrower, input) {
     title: "New Borrow Request",
     message: `${borrower.fullName} requested to borrow "${item.title}" (${formatDateOnly(startDate)} to ${formatDateOnly(expectedReturnDate)}).`,
     link: `requests.html?item=${encodeURIComponent(item.id)}`,
-    emailTo: item.owner?.email
+    emailTo: item.ownerEmail
   });
 
   return { borrowing: serializeBorrowing(created) };
 }
 
 async function listIncomingRequests(ownerId, { itemId, status } = {}) {
-  const where = { ownerId };
-  if (itemId) where.itemId = itemId;
-  if (status) where.status = status.toUpperCase();
+  const conditions = [`\`ownerId\` = ?`];
+  const params = [ownerId];
 
-  const rows = await prisma.borrowRequest.findMany({
-    where,
-    orderBy: { createdAt: "desc" },
-    include: BORROWING_INCLUDE
-  });
+  if (itemId) {
+    params.push(itemId);
+    conditions.push(`\`itemId\` = ?`);
+  }
+  if (status) {
+    params.push(status.toUpperCase());
+    conditions.push(`\`status\` = ?`);
+  }
 
-  return { borrowings: rows.map(serializeBorrowing) };
+  const { rows } = await db.query(
+    `SELECT * FROM \`BorrowRequest\`
+     WHERE ${conditions.join(" AND ")}
+     ORDER BY \`createdAt\` DESC`,
+    params
+  );
+
+  const hydrated = await hydrateBorrowings(rows);
+  return { borrowings: hydrated.map(serializeBorrowing) };
 }
 
 async function listOutgoingRequests(borrowerId, { status } = {}) {
-  const where = { borrowerId };
-  if (status) where.status = status.toUpperCase();
+  const conditions = [`\`borrowerId\` = ?`];
+  const params = [borrowerId];
 
-  const rows = await prisma.borrowRequest.findMany({
-    where,
-    orderBy: { createdAt: "desc" },
-    include: BORROWING_INCLUDE
-  });
+  if (status) {
+    params.push(status.toUpperCase());
+    conditions.push(`\`status\` = ?`);
+  }
 
-  return { borrowings: rows.map(serializeBorrowing) };
+  const { rows } = await db.query(
+    `SELECT * FROM \`BorrowRequest\`
+     WHERE ${conditions.join(" AND ")}
+     ORDER BY \`createdAt\` DESC`,
+    params
+  );
+
+  const hydrated = await hydrateBorrowings(rows);
+  return { borrowings: hydrated.map(serializeBorrowing) };
 }
 
 async function listReturnsData(userId) {
-  const [borrowerActiveRows, ownerIncomingRows, historyRows] = await Promise.all([
-    prisma.borrowRequest.findMany({
-      where: {
-        borrowerId: userId,
-        status: { in: ["BORROWED", "OVERDUE", "RETURN_REQUESTED"] }
-      },
-      orderBy: [{ dueDate: "asc" }, { expectedReturnDate: "asc" }],
-      include: BORROWING_INCLUDE
-    }),
-    prisma.borrowRequest.findMany({
-      where: {
-        ownerId: userId,
-        status: { in: ["RETURN_REQUESTED", "BORROWED", "OVERDUE"] }
-      },
-      orderBy: [{ updatedAt: "desc" }],
-      include: BORROWING_INCLUDE
-    }),
-    prisma.borrowRequest.findMany({
-      where: {
-        OR: [{ borrowerId: userId }, { ownerId: userId }],
-        status: "RETURNED"
-      },
-      orderBy: [{ actualReturnDate: "desc" }, { updatedAt: "desc" }],
-      include: BORROWING_INCLUDE
-    })
+  const [borrowerRes, ownerRes, historyRes] = await Promise.all([
+    db.query(
+      `SELECT * FROM \`BorrowRequest\`
+       WHERE \`borrowerId\` = ? AND \`status\` IN ('BORROWED', 'OVERDUE', 'RETURN_REQUESTED')
+       ORDER BY (\`dueDate\` IS NULL) ASC, \`dueDate\` ASC, \`expectedReturnDate\` ASC`,
+      [userId]
+    ),
+    db.query(
+      `SELECT * FROM \`BorrowRequest\`
+       WHERE \`ownerId\` = ? AND \`status\` IN ('RETURN_REQUESTED', 'BORROWED', 'OVERDUE')
+       ORDER BY \`updatedAt\` DESC`,
+      [userId]
+    ),
+    db.query(
+      `SELECT * FROM \`BorrowRequest\`
+       WHERE (\`borrowerId\` = ? OR \`ownerId\` = ?) AND \`status\` = 'RETURNED'
+       ORDER BY (\`actualReturnDate\` IS NULL) ASC, \`actualReturnDate\` DESC, \`updatedAt\` DESC`,
+      [userId, userId]
+    )
+  ]);
+
+  const [borrowerActive, ownerIncoming, history] = await Promise.all([
+    hydrateBorrowings(borrowerRes.rows),
+    hydrateBorrowings(ownerRes.rows),
+    hydrateBorrowings(historyRes.rows)
   ]);
 
   return {
-    borrowerActive: borrowerActiveRows.map(serializeBorrowing),
-    ownerIncoming: ownerIncomingRows.map(serializeBorrowing),
-    history: historyRows.map(serializeBorrowing)
+    borrowerActive: borrowerActive.map(serializeBorrowing),
+    ownerIncoming: ownerIncoming.map(serializeBorrowing),
+    history: history.map(serializeBorrowing)
   };
 }
 
 async function listHistory(userId, { filter = "all", page = 1, limit = 50 } = {}) {
-  const where = {
-    status: { in: ["APPROVED", "BORROWED", "RETURN_REQUESTED", "RETURNED", "OVERDUE"] }
-  };
+  const conditions = [
+    `\`status\` IN ('APPROVED', 'BORROWED', 'RETURN_REQUESTED', 'RETURNED', 'OVERDUE')`
+  ];
+  const params = [];
 
   if (filter === "borrowed") {
-    where.borrowerId = userId;
+    params.push(userId);
+    conditions.push(`\`borrowerId\` = ?`);
   } else if (filter === "lent") {
-    where.ownerId = userId;
+    params.push(userId);
+    conditions.push(`\`ownerId\` = ?`);
   } else if (filter === "returned") {
-    where.OR = [{ borrowerId: userId }, { ownerId: userId }];
-    where.status = "RETURNED";
+    params.push(userId, userId);
+    conditions.push(`(\`borrowerId\` = ? OR \`ownerId\` = ?)`);
+    conditions.push(`\`status\` = 'RETURNED'`);
   } else {
-    where.OR = [{ borrowerId: userId }, { ownerId: userId }];
+    params.push(userId, userId);
+    conditions.push(`(\`borrowerId\` = ? OR \`ownerId\` = ?)`);
   }
 
-  const skip = (page - 1) * limit;
-  const [total, rows] = await Promise.all([
-    prisma.borrowRequest.count({ where }),
-    prisma.borrowRequest.findMany({
-      where,
-      orderBy: [{ borrowDate: "desc" }, { createdAt: "desc" }],
-      skip,
-      take: limit,
-      include: BORROWING_INCLUDE
-    })
+  const whereSQL = conditions.join(" AND ");
+  const offset = (page - 1) * limit;
+
+  const [countRes, rowsRes] = await Promise.all([
+    db.query(`SELECT COUNT(*) AS total FROM \`BorrowRequest\` WHERE ${whereSQL}`, params),
+    db.query(
+      `SELECT * FROM \`BorrowRequest\`
+       WHERE ${whereSQL}
+       ORDER BY (\`borrowDate\` IS NULL) ASC, \`borrowDate\` DESC, \`createdAt\` DESC
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset]
+    )
   ]);
 
+  const total = Number(countRes.rows[0]?.total || 0);
+  const hydrated = await hydrateBorrowings(rowsRes.rows);
+
   return {
-    borrowings: rows.map(serializeBorrowing),
+    borrowings: hydrated.map(serializeBorrowing),
     pagination: {
       page,
       limit,
@@ -320,25 +387,7 @@ async function listHistory(userId, { filter = "all", page = 1, limit = 50 } = {}
 }
 
 async function getTimeline(requestId, userId) {
-  const br = await prisma.borrowRequest.findUnique({
-    where: { id: requestId },
-    include: {
-      ...BORROWING_INCLUDE,
-      statusHistory: {
-        orderBy: { createdAt: "asc" },
-        include: {
-          changedBy: {
-            select: {
-              id: true,
-              fullName: true,
-              role: true
-            }
-          }
-        }
-      }
-    }
-  });
-
+  const br = await hydrateBorrowingById(requestId);
   if (!br) {
     throw new AppError("Borrowing record not found.", 404);
   }
@@ -346,25 +395,39 @@ async function getTimeline(requestId, userId) {
     throw new AppError("You do not have access to this borrowing timeline.", 403);
   }
 
+  const { rows: historyRows } = await db.query(
+    `SELECT h.*, u.\`id\` AS u_id, u.\`fullName\` AS u_fullName, u.\`role\` AS u_role
+     FROM \`BorrowStatusHistory\` h
+     LEFT JOIN \`User\` u ON u.\`id\` = h.\`changedById\`
+     WHERE h.\`borrowRequestId\` = ?
+     ORDER BY h.\`createdAt\` ASC`,
+    [requestId]
+  );
+
   return {
     borrowing: serializeBorrowing(br),
-    history: br.statusHistory.map((h) => ({
+    history: historyRows.map((h) => ({
       id: h.id,
-      fromStatus: h.fromStatus ? PRISMA_TO_BORROW_STATUS[h.fromStatus] || h.fromStatus.toLowerCase() : null,
+      fromStatus: h.fromStatus
+        ? PRISMA_TO_BORROW_STATUS[h.fromStatus] || h.fromStatus.toLowerCase()
+        : null,
       toStatus: PRISMA_TO_BORROW_STATUS[h.toStatus] || h.toStatus.toLowerCase(),
       note: h.note || "",
-      changedBy: h.changedBy || { id: null, fullName: "System" },
+      changedBy: h.u_id
+        ? { id: h.u_id, fullName: h.u_fullName, role: h.u_role }
+        : { id: null, fullName: "System" },
       createdAt: h.createdAt
     }))
   };
 }
 
 async function approveRequest(requestId, owner) {
-  const result = await prisma.$transaction(async (tx) => {
-    const br = await tx.borrowRequest.findUnique({
-      where: { id: requestId },
-      include: { borrower: true, item: true }
-    });
+  const result = await db.withTransaction(async (client) => {
+    const brRes = await client.query(
+      `SELECT * FROM \`BorrowRequest\` WHERE \`id\` = ? LIMIT 1`,
+      [requestId]
+    );
+    const br = brRes.rows[0];
 
     if (!br) {
       throw new AppError("Borrow request not found.", 404);
@@ -376,13 +439,12 @@ async function approveRequest(requestId, owner) {
       throw new AppError(`Cannot approve a request with status "${br.status.toLowerCase()}".`, 409);
     }
 
-    // Lock the item row inside PostgreSQL transaction to prevent concurrent double-booking
-    await tx.$executeRaw`SELECT id FROM "Item" WHERE id = ${br.itemId} FOR UPDATE`;
-
-    const item = await tx.item.findFirst({
-      where: { id: br.itemId, deletedAt: null }
-    });
-    if (!item || item.availabilityStatus === "UNAVAILABLE") {
+    const itemRes = await client.query(
+      `SELECT * FROM \`Item\` WHERE \`id\` = ? FOR UPDATE`,
+      [br.itemId]
+    );
+    const item = itemRes.rows[0];
+    if (!item || item.deletedAt || item.availabilityStatus === "UNAVAILABLE") {
       throw new AppError("This item is no longer available.", 409);
     }
 
@@ -393,7 +455,7 @@ async function approveRequest(requestId, owner) {
     }
 
     const overlap = await findOverlappingBooking(
-      tx,
+      client,
       br.itemId,
       br.startDate,
       br.expectedReturnDate,
@@ -406,25 +468,20 @@ async function approveRequest(requestId, owner) {
       );
     }
 
-    const updated = await tx.borrowRequest.update({
-      where: { id: br.id },
-      data: {
-        status: "APPROVED",
-        borrowDate: br.startDate,
-        dueDate: br.expectedReturnDate,
-        statusHistory: {
-          create: {
-            fromStatus: "PENDING",
-            toStatus: "APPROVED",
-            changedById: owner.id,
-            note: "Approved by owner. Ready for pickup."
-          }
-        }
-      },
-      include: BORROWING_INCLUDE
-    });
+    await client.query(
+      `UPDATE \`BorrowRequest\`
+       SET \`status\` = 'APPROVED', \`borrowDate\` = ?, \`dueDate\` = ?, \`updatedAt\` = CURRENT_TIMESTAMP(3)
+       WHERE \`id\` = ?`,
+      [br.startDate, br.expectedReturnDate, br.id]
+    );
 
-    return updated;
+    await client.query(
+      `INSERT INTO \`BorrowStatusHistory\` (\`id\`, \`borrowRequestId\`, \`fromStatus\`, \`toStatus\`, \`changedById\`, \`note\`)
+       VALUES (?, ?, 'PENDING', 'APPROVED', ?, 'Approved by owner. Ready for pickup.')`,
+      [generateId("bsh"), br.id, owner.id]
+    );
+
+    return hydrateBorrowingById(br.id, client);
   });
 
   await createNotification({
@@ -440,11 +497,12 @@ async function approveRequest(requestId, owner) {
 }
 
 async function rejectRequest(requestId, owner, reason = "") {
-  const result = await prisma.$transaction(async (tx) => {
-    const br = await tx.borrowRequest.findUnique({
-      where: { id: requestId },
-      include: { borrower: true, item: true }
-    });
+  const result = await db.withTransaction(async (client) => {
+    const brRes = await client.query(
+      `SELECT * FROM \`BorrowRequest\` WHERE \`id\` = ? LIMIT 1`,
+      [requestId]
+    );
+    const br = brRes.rows[0];
 
     if (!br) {
       throw new AppError("Borrow request not found.", 404);
@@ -456,22 +514,20 @@ async function rejectRequest(requestId, owner, reason = "") {
       throw new AppError(`Cannot reject a request with status "${br.status.toLowerCase()}".`, 409);
     }
 
-    return tx.borrowRequest.update({
-      where: { id: br.id },
-      data: {
-        status: "REJECTED",
-        rejectionReason: reason || null,
-        statusHistory: {
-          create: {
-            fromStatus: "PENDING",
-            toStatus: "REJECTED",
-            changedById: owner.id,
-            note: reason || "Rejected by owner."
-          }
-        }
-      },
-      include: BORROWING_INCLUDE
-    });
+    await client.query(
+      `UPDATE \`BorrowRequest\`
+       SET \`status\` = 'REJECTED', \`rejectionReason\` = ?, \`updatedAt\` = CURRENT_TIMESTAMP(3)
+       WHERE \`id\` = ?`,
+      [reason || null, br.id]
+    );
+
+    await client.query(
+      `INSERT INTO \`BorrowStatusHistory\` (\`id\`, \`borrowRequestId\`, \`fromStatus\`, \`toStatus\`, \`changedById\`, \`note\`)
+       VALUES (?, ?, 'PENDING', 'REJECTED', ?, ?)`,
+      [generateId("bsh"), br.id, owner.id, reason || "Rejected by owner."]
+    );
+
+    return hydrateBorrowingById(br.id, client);
   });
 
   await createNotification({
@@ -487,11 +543,12 @@ async function rejectRequest(requestId, owner, reason = "") {
 }
 
 async function cancelRequest(requestId, borrower) {
-  const result = await prisma.$transaction(async (tx) => {
-    const br = await tx.borrowRequest.findUnique({
-      where: { id: requestId },
-      include: { item: true, owner: true }
-    });
+  const result = await db.withTransaction(async (client) => {
+    const brRes = await client.query(
+      `SELECT * FROM \`BorrowRequest\` WHERE \`id\` = ? LIMIT 1`,
+      [requestId]
+    );
+    const br = brRes.rows[0];
 
     if (!br) {
       throw new AppError("Borrow request not found.", 404);
@@ -503,21 +560,18 @@ async function cancelRequest(requestId, borrower) {
       throw new AppError("Only pending requests can be cancelled.", 409);
     }
 
-    return tx.borrowRequest.update({
-      where: { id: br.id },
-      data: {
-        status: "CANCELLED",
-        statusHistory: {
-          create: {
-            fromStatus: "PENDING",
-            toStatus: "CANCELLED",
-            changedById: borrower.id,
-            note: "Cancelled by borrower."
-          }
-        }
-      },
-      include: BORROWING_INCLUDE
-    });
+    await client.query(
+      `UPDATE \`BorrowRequest\` SET \`status\` = 'CANCELLED', \`updatedAt\` = CURRENT_TIMESTAMP(3) WHERE \`id\` = ?`,
+      [br.id]
+    );
+
+    await client.query(
+      `INSERT INTO \`BorrowStatusHistory\` (\`id\`, \`borrowRequestId\`, \`fromStatus\`, \`toStatus\`, \`changedById\`, \`note\`)
+       VALUES (?, ?, 'PENDING', 'CANCELLED', ?, 'Cancelled by borrower.')`,
+      [generateId("bsh"), br.id, borrower.id]
+    );
+
+    return hydrateBorrowingById(br.id, client);
   });
 
   await createNotification({
@@ -532,11 +586,12 @@ async function cancelRequest(requestId, borrower) {
 }
 
 async function confirmPickup(requestId, owner) {
-  const result = await prisma.$transaction(async (tx) => {
-    const br = await tx.borrowRequest.findUnique({
-      where: { id: requestId },
-      include: { item: true, borrower: true }
-    });
+  const result = await db.withTransaction(async (client) => {
+    const brRes = await client.query(
+      `SELECT * FROM \`BorrowRequest\` WHERE \`id\` = ? LIMIT 1`,
+      [requestId]
+    );
+    const br = brRes.rows[0];
 
     if (!br) {
       throw new AppError("Borrow request not found.", 404);
@@ -548,9 +603,11 @@ async function confirmPickup(requestId, owner) {
       throw new AppError("Only approved requests can be marked as picked up.", 409);
     }
 
-    await tx.$executeRaw`SELECT id FROM "Item" WHERE id = ${br.itemId} FOR UPDATE`;
-
-    const item = await tx.item.findUnique({ where: { id: br.itemId } });
+    const itemRes = await client.query(
+      `SELECT * FROM \`Item\` WHERE \`id\` = ? FOR UPDATE`,
+      [br.itemId]
+    );
+    const item = itemRes.rows[0];
     if (!item || item.deletedAt) {
       throw new AppError("Item is no longer available.", 409);
     }
@@ -558,28 +615,25 @@ async function confirmPickup(requestId, owner) {
       throw new AppError("Item is already marked as borrowed by another active transaction.", 409);
     }
 
-    await tx.item.update({
-      where: { id: item.id },
-      data: { availabilityStatus: "BORROWED" }
-    });
+    await client.query(
+      `UPDATE \`Item\` SET \`availabilityStatus\` = 'BORROWED', \`updatedAt\` = CURRENT_TIMESTAMP(3) WHERE \`id\` = ?`,
+      [item.id]
+    );
 
-    return tx.borrowRequest.update({
-      where: { id: br.id },
-      data: {
-        status: "BORROWED",
-        borrowDate: todayUtcDateOnly(),
-        dueDate: br.expectedReturnDate,
-        statusHistory: {
-          create: {
-            fromStatus: "APPROVED",
-            toStatus: "BORROWED",
-            changedById: owner.id,
-            note: "Pickup confirmed by owner. Item handed over."
-          }
-        }
-      },
-      include: BORROWING_INCLUDE
-    });
+    await client.query(
+      `UPDATE \`BorrowRequest\`
+       SET \`status\` = 'BORROWED', \`borrowDate\` = ?, \`dueDate\` = ?, \`updatedAt\` = CURRENT_TIMESTAMP(3)
+       WHERE \`id\` = ?`,
+      [todayUtcDateOnly(), br.expectedReturnDate, br.id]
+    );
+
+    await client.query(
+      `INSERT INTO \`BorrowStatusHistory\` (\`id\`, \`borrowRequestId\`, \`fromStatus\`, \`toStatus\`, \`changedById\`, \`note\`)
+       VALUES (?, ?, 'APPROVED', 'BORROWED', ?, 'Pickup confirmed by owner. Item handed over.')`,
+      [generateId("bsh"), br.id, owner.id]
+    );
+
+    return hydrateBorrowingById(br.id, client);
   });
 
   await createNotification({
@@ -594,11 +648,12 @@ async function confirmPickup(requestId, owner) {
 }
 
 async function initiateReturn(requestId, borrower, note = "") {
-  const result = await prisma.$transaction(async (tx) => {
-    const br = await tx.borrowRequest.findUnique({
-      where: { id: requestId },
-      include: { item: true, owner: true }
-    });
+  const result = await db.withTransaction(async (client) => {
+    const brRes = await client.query(
+      `SELECT * FROM \`BorrowRequest\` WHERE \`id\` = ? LIMIT 1`,
+      [requestId]
+    );
+    const br = brRes.rows[0];
 
     if (!br) {
       throw new AppError("Borrowing record not found.", 404);
@@ -610,22 +665,20 @@ async function initiateReturn(requestId, borrower, note = "") {
       throw new AppError("Return can only be initiated for a borrowed or overdue item.", 409);
     }
 
-    return tx.borrowRequest.update({
-      where: { id: br.id },
-      data: {
-        status: "RETURN_REQUESTED",
-        borrowerReturnNote: note || null,
-        statusHistory: {
-          create: {
-            fromStatus: br.status,
-            toStatus: "RETURN_REQUESTED",
-            changedById: borrower.id,
-            note: note || "Borrower initiated item return."
-          }
-        }
-      },
-      include: BORROWING_INCLUDE
-    });
+    await client.query(
+      `UPDATE \`BorrowRequest\`
+       SET \`status\` = 'RETURN_REQUESTED', \`borrowerReturnNote\` = ?, \`updatedAt\` = CURRENT_TIMESTAMP(3)
+       WHERE \`id\` = ?`,
+      [note || null, br.id]
+    );
+
+    await client.query(
+      `INSERT INTO \`BorrowStatusHistory\` (\`id\`, \`borrowRequestId\`, \`fromStatus\`, \`toStatus\`, \`changedById\`, \`note\`)
+       VALUES (?, ?, ?, 'RETURN_REQUESTED', ?, ?)`,
+      [generateId("bsh"), br.id, br.status, borrower.id, note || "Borrower initiated item return."]
+    );
+
+    return hydrateBorrowingById(br.id, client);
   });
 
   await createNotification({
@@ -641,11 +694,12 @@ async function initiateReturn(requestId, borrower, note = "") {
 }
 
 async function confirmReturn(requestId, owner, returnConditionNote = "") {
-  const result = await prisma.$transaction(async (tx) => {
-    const br = await tx.borrowRequest.findUnique({
-      where: { id: requestId },
-      include: { item: true, borrower: true }
-    });
+  const result = await db.withTransaction(async (client) => {
+    const brRes = await client.query(
+      `SELECT * FROM \`BorrowRequest\` WHERE \`id\` = ? LIMIT 1`,
+      [requestId]
+    );
+    const br = brRes.rows[0];
 
     if (!br) {
       throw new AppError("Borrowing record not found.", 404);
@@ -657,41 +711,47 @@ async function confirmReturn(requestId, owner, returnConditionNote = "") {
       throw new AppError("This borrowing cannot be confirmed as returned.", 409);
     }
 
-    await tx.$executeRaw`SELECT id FROM "Item" WHERE id = ${br.itemId} FOR UPDATE`;
-    const item = await tx.item.findUnique({ where: { id: br.itemId } });
+    const itemRes = await client.query(
+      `SELECT * FROM \`Item\` WHERE \`id\` = ? FOR UPDATE`,
+      [br.itemId]
+    );
+    const item = itemRes.rows[0];
 
     const today = todayUtcDateOnly();
     const stillValid = item && !item.deletedAt && toUtcDateOnly(item.availableUntil) >= today;
     const nextItemStatus = stillValid ? "AVAILABLE" : "UNAVAILABLE";
 
     if (item) {
-      await tx.item.update({
-        where: { id: item.id },
-        data: { availabilityStatus: nextItemStatus }
-      });
+      await client.query(
+        `UPDATE \`Item\`
+         SET \`availabilityStatus\` = ?, \`updatedAt\` = CURRENT_TIMESTAMP(3)
+         WHERE \`id\` = ?`,
+        [nextItemStatus, item.id]
+      );
     }
 
-    const updated = await tx.borrowRequest.update({
-      where: { id: br.id },
-      data: {
-        status: "RETURNED",
-        actualReturnDate: today,
-        returnConditionNote: returnConditionNote || null,
-        statusHistory: {
-          create: {
-            fromStatus: br.status,
-            toStatus: "RETURNED",
-            changedById: owner.id,
-            note: returnConditionNote || "Return confirmed by owner."
-          }
-        }
-      },
-      include: BORROWING_INCLUDE
-    });
+    await client.query(
+      `UPDATE \`BorrowRequest\`
+       SET \`status\` = 'RETURNED', \`actualReturnDate\` = ?, \`returnConditionNote\` = ?, \`updatedAt\` = CURRENT_TIMESTAMP(3)
+       WHERE \`id\` = ?`,
+      [today, returnConditionNote || null, br.id]
+    );
 
-    await recalculateUserReputation(br.borrowerId, tx);
+    await client.query(
+      `INSERT INTO \`BorrowStatusHistory\` (\`id\`, \`borrowRequestId\`, \`fromStatus\`, \`toStatus\`, \`changedById\`, \`note\`)
+       VALUES (?, ?, ?, 'RETURNED', ?, ?)`,
+      [
+        generateId("bsh"),
+        br.id,
+        br.status,
+        owner.id,
+        returnConditionNote || "Return confirmed by owner."
+      ]
+    );
 
-    return updated;
+    await recalculateUserReputation(br.borrowerId, client);
+
+    return hydrateBorrowingById(br.id, client);
   });
 
   await createNotification({
@@ -708,6 +768,7 @@ async function confirmReturn(requestId, owner, returnConditionNote = "") {
 
 module.exports = {
   serializeBorrowing,
+  hydrateBorrowings,
   createRequest,
   listIncomingRequests,
   listOutgoingRequests,
@@ -721,4 +782,3 @@ module.exports = {
   initiateReturn,
   confirmReturn
 };
-

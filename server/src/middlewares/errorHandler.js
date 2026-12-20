@@ -11,6 +11,18 @@ function formatZodErrors(zodError) {
   }));
 }
 
+function extractMysqlUniqueField(err) {
+  const msg = String(err.sqlMessage || err.message || "");
+  if (msg.includes("User_email_key")) return "email";
+  if (msg.includes("User_studentId_key")) return "studentId";
+  if (msg.includes("Review_borrowRequestId_reviewerId_key")) return "borrowRequestId";
+  const match = msg.match(/for key '([^']+)'/i);
+  if (match && match[1]) {
+    return match[1].split(".").pop().replace(/_key$/i, "");
+  }
+  return "field";
+}
+
 function errorHandler(err, req, res, _next) {
   if (err instanceof ZodError) {
     return sendError(res, {
@@ -32,9 +44,9 @@ function errorHandler(err, req, res, _next) {
     });
   }
 
-  if (err?.code === "P2002") {
-    const targets = Array.isArray(err.meta?.target) ? err.meta.target : [];
-    const field = targets[0] || "field";
+  // MySQL duplicate entry error
+  if (err?.code === "ER_DUP_ENTRY" || err?.errno === 1062) {
+    const field = extractMysqlUniqueField(err);
     const message = `An account or record with this ${field} already exists.`;
     return sendError(res, {
       statusCode: 409,
@@ -43,10 +55,11 @@ function errorHandler(err, req, res, _next) {
     });
   }
 
-  if (err?.code === "P2025") {
+  // MySQL foreign key constraint error
+  if (err?.code === "ER_NO_REFERENCED_ROW_2" || err?.errno === 1452) {
     return sendError(res, {
-      statusCode: 404,
-      message: "Requested resource was not found.",
+      statusCode: 400,
+      message: "Referenced record does not exist.",
       errors: []
     });
   }
@@ -77,4 +90,3 @@ function errorHandler(err, req, res, _next) {
 }
 
 module.exports = errorHandler;
-

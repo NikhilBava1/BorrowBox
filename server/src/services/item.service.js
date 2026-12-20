@@ -1,6 +1,7 @@
-const prisma = require("../config/db");
+const db = require("../config/db");
 const AppError = require("../utils/AppError");
 const storage = require("../utils/storage");
+const { generateId } = require("../utils/id");
 const {
   CATEGORY_TO_PRISMA,
   PRISMA_TO_CATEGORY,
@@ -28,9 +29,9 @@ function serializeOwnerSummary(owner) {
     year: owner.year,
     avatarUrl: owner.avatarUrl || null,
     avatarColor: owner.avatarColor,
-    rating: owner.rating,
-    reviewCount: owner.reviewCount,
-    reliabilityScore: owner.reliabilityScore
+    rating: Number(owner.rating || 0),
+    reviewCount: Number(owner.reviewCount || 0),
+    reliabilityScore: Number(owner.reliabilityScore ?? 100)
   };
 }
 
@@ -41,7 +42,7 @@ function serializeItem(item) {
     .map((img) => ({
       id: img.id,
       url: img.url,
-      isPrimary: img.isPrimary,
+      isPrimary: Boolean(img.isPrimary),
       sortOrder: img.sortOrder
     }));
 
@@ -62,14 +63,14 @@ function serializeItem(item) {
     availableFrom: formatDateOnly(item.availableFrom),
     availableUntil: formatDateOnly(item.availableUntil),
     preferredDuration: item.preferredDuration || `${item.maxBorrowDays} days`,
-    maxBorrowDays: item.maxBorrowDays,
+    maxBorrowDays: Number(item.maxBorrowDays || 7),
     instructions: item.instructions || "",
     depositNotes: item.depositNotes || "",
     college: item.college,
-    viewCount: item.viewCount,
-    requestCount: item.requestCount,
-    rating: item.rating,
-    reviewCount: item.reviewCount,
+    viewCount: Number(item.viewCount || 0),
+    requestCount: Number(item.requestCount || 0),
+    rating: Number(item.rating || 0),
+    reviewCount: Number(item.reviewCount || 0),
     primaryImage,
     images,
     owner: item.owner ? serializeOwnerSummary(item.owner) : undefined,
@@ -78,76 +79,149 @@ function serializeItem(item) {
   };
 }
 
+async function attachImagesToItems(itemRows, client = db) {
+  if (!itemRows.length) return [];
+  const itemIds = itemRows.map((row) => row.id);
+  const { rows: imageRows } = await client.query(
+    `SELECT * FROM \`ItemImage\`
+     WHERE \`itemId\` IN (?)
+     ORDER BY \`sortOrder\` ASC`,
+    [itemIds]
+  );
+
+  const imageMap = new Map();
+  for (const img of imageRows) {
+    if (!imageMap.has(img.itemId)) imageMap.set(img.itemId, []);
+    imageMap.get(img.itemId).push(img);
+  }
+
+  return itemRows.map((row) => {
+    const owner = row.owner_id
+      ? {
+          id: row.owner_id,
+          fullName: row.owner_fullName,
+          college: row.owner_college,
+          department: row.owner_department,
+          year: row.owner_year,
+          avatarUrl: row.owner_avatarUrl,
+          avatarColor: row.owner_avatarColor,
+          rating: row.owner_rating,
+          reviewCount: row.owner_reviewCount,
+          reliabilityScore: row.owner_reliabilityScore
+        }
+      : row.owner;
+
+    return {
+      ...row,
+      owner,
+      images: imageMap.get(row.id) || []
+    };
+  });
+}
+
+const ITEM_OWNER_SELECT = `
+  i.*,
+  u.\`id\` AS owner_id,
+  u.\`fullName\` AS owner_fullName,
+  u.\`college\` AS owner_college,
+  u.\`department\` AS owner_department,
+  u.\`year\` AS owner_year,
+  u.\`avatarUrl\` AS owner_avatarUrl,
+  u.\`avatarColor\` AS owner_avatarColor,
+  u.\`rating\` AS owner_rating,
+  u.\`reviewCount\` AS owner_reviewCount,
+  u.\`reliabilityScore\` AS owner_reliabilityScore
+`;
+
+async function fetchItemWithOwnerAndImages(itemId, client = db) {
+  const { rows } = await client.query(
+    `SELECT ${ITEM_OWNER_SELECT}
+     FROM \`Item\` i
+     JOIN \`User\` u ON u.\`id\` = i.\`ownerId\`
+     WHERE i.\`id\` = ?
+     LIMIT 1`,
+    [itemId]
+  );
+  if (!rows.length) return null;
+  const enriched = await attachImagesToItems(rows, client);
+  return enriched[0];
+}
+
 async function listItems(query, currentUser = null) {
   const { q, category, availability, condition, sort, scope, page, limit } = query;
 
-  const where = {
-    deletedAt: null,
-    owner: {
-      deletedAt: null,
-      isActive: true
-    }
-  };
+  const conditions = [
+    `i.\`deletedAt\` IS NULL`,
+    `u.\`deletedAt\` IS NULL`,
+    `u.\`isActive\` = 1`
+  ];
+  const params = [];
 
-  // Default to same college when logged in unless user explicitly asks for all
   const effectiveScope = scope || (currentUser ? "college" : "all");
   if (effectiveScope === "college" && currentUser?.college) {
-    where.college = {
-      equals: currentUser.college.trim(),
-      mode: "insensitive"
-    };
+    params.push(currentUser.college.trim());
+    conditions.push(`LOWER(TRIM(i.\`college\`)) = LOWER(?)`);
   }
 
   if (category && category !== "All" && CATEGORY_TO_PRISMA[category]) {
-    where.category = CATEGORY_TO_PRISMA[category];
+    params.push(CATEGORY_TO_PRISMA[category]);
+    conditions.push(`i.\`category\` = ?`);
   }
 
   if (availability && availability !== "all" && ITEM_STATUS_TO_PRISMA[availability]) {
-    where.availabilityStatus = ITEM_STATUS_TO_PRISMA[availability];
+    params.push(ITEM_STATUS_TO_PRISMA[availability]);
+    conditions.push(`i.\`availabilityStatus\` = ?`);
   }
 
   if (condition && condition !== "all" && CONDITION_TO_PRISMA[condition]) {
-    where.condition = CONDITION_TO_PRISMA[condition];
+    params.push(CONDITION_TO_PRISMA[condition]);
+    conditions.push(`i.\`condition\` = ?`);
   }
 
   if (q) {
-    where.OR = [
-      { title: { contains: q, mode: "insensitive" } },
-      { description: { contains: q, mode: "insensitive" } },
-      { college: { contains: q, mode: "insensitive" } },
-      { owner: { fullName: { contains: q, mode: "insensitive" } } }
-    ];
+    const pattern = `%${q}%`;
+    params.push(pattern, pattern, pattern, pattern);
+    conditions.push(
+      `(LOWER(i.\`title\`) LIKE LOWER(?) OR LOWER(i.\`description\`) LIKE LOWER(?) OR LOWER(i.\`college\`) LIKE LOWER(?) OR LOWER(u.\`fullName\`) LIKE LOWER(?))`
+    );
   }
 
-  let orderBy;
+  const whereSQL = conditions.join(" AND ");
+
+  let orderSQL = `i.\`createdAt\` DESC`;
   if (sort === "popular") {
-    orderBy = [{ requestCount: "desc" }, { viewCount: "desc" }, { createdAt: "desc" }];
+    orderSQL = `i.\`requestCount\` DESC, i.\`viewCount\` DESC, i.\`createdAt\` DESC`;
   } else if (sort === "name") {
-    orderBy = [{ title: "asc" }];
-  } else {
-    orderBy = [{ createdAt: "desc" }];
+    orderSQL = `i.\`title\` ASC`;
   }
 
-  const skip = (page - 1) * limit;
+  const offset = (page - 1) * limit;
 
-  const [total, rows] = await Promise.all([
-    prisma.item.count({ where }),
-    prisma.item.findMany({
-      where,
-      orderBy,
-      skip,
-      take: limit,
-      include: {
-        images: true,
-        owner: true
-      }
-    })
+  const [countRes, rowsRes] = await Promise.all([
+    db.query(
+      `SELECT COUNT(*) AS total
+       FROM \`Item\` i
+       JOIN \`User\` u ON u.\`id\` = i.\`ownerId\`
+       WHERE ${whereSQL}`,
+      params
+    ),
+    db.query(
+      `SELECT ${ITEM_OWNER_SELECT}
+       FROM \`Item\` i
+       JOIN \`User\` u ON u.\`id\` = i.\`ownerId\`
+       WHERE ${whereSQL}
+       ORDER BY ${orderSQL}
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset]
+    )
   ]);
 
+  const total = Number(countRes.rows[0]?.total || 0);
+  const enriched = await attachImagesToItems(rowsRes.rows);
   const totalPages = Math.max(1, Math.ceil(total / limit));
 
   return {
-    items: rows.map(serializeItem),
+    items: enriched.map(serializeItem),
     scope: effectiveScope,
     pagination: {
       page,
@@ -161,71 +235,74 @@ async function listItems(query, currentUser = null) {
 
 async function getFeaturedItems(limit = 6) {
   const safeLimit = Math.min(Math.max(Number(limit) || 6, 1), 12);
-  const rows = await prisma.item.findMany({
-    where: {
-      deletedAt: null,
-      availabilityStatus: "AVAILABLE",
-      owner: {
-        deletedAt: null,
-        isActive: true
-      }
-    },
-    orderBy: [{ requestCount: "desc" }, { viewCount: "desc" }, { createdAt: "desc" }],
-    take: safeLimit,
-    include: {
-      images: true,
-      owner: true
-    }
-  });
+  const { rows } = await db.query(
+    `SELECT ${ITEM_OWNER_SELECT}
+     FROM \`Item\` i
+     JOIN \`User\` u ON u.\`id\` = i.\`ownerId\`
+     WHERE i.\`deletedAt\` IS NULL
+       AND i.\`availabilityStatus\` = 'AVAILABLE'
+       AND u.\`deletedAt\` IS NULL
+       AND u.\`isActive\` = 1
+     ORDER BY i.\`requestCount\` DESC, i.\`viewCount\` DESC, i.\`createdAt\` DESC
+     LIMIT ?`,
+    [safeLimit]
+  );
 
+  const enriched = await attachImagesToItems(rows);
   return {
-    items: rows.map(serializeItem)
+    items: enriched.map(serializeItem)
   };
 }
 
 async function getMyItems(ownerId, page = 1, limit = 50) {
-  const skip = (page - 1) * limit;
-  const where = {
-    ownerId,
-    deletedAt: null
-  };
+  const offset = (page - 1) * limit;
 
-  const [total, rows] = await Promise.all([
-    prisma.item.count({ where }),
-    prisma.item.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      skip,
-      take: limit,
-      include: {
-        images: true,
-        owner: true,
-        borrowRequests: {
-          where: {
-            status: { in: ["PENDING", ...ACTIVE_BORROW_STATUSES] }
-          },
-          include: {
-            borrower: {
-              select: {
-                id: true,
-                fullName: true,
-                department: true,
-                avatarColor: true
-              }
-            }
-          },
-          orderBy: { createdAt: "desc" }
-        }
-      }
-    })
+  const [countRes, rowsRes] = await Promise.all([
+    db.query(
+      `SELECT COUNT(*) AS total FROM \`Item\` WHERE \`ownerId\` = ? AND \`deletedAt\` IS NULL`,
+      [ownerId]
+    ),
+    db.query(
+      `SELECT ${ITEM_OWNER_SELECT}
+       FROM \`Item\` i
+       JOIN \`User\` u ON u.\`id\` = i.\`ownerId\`
+       WHERE i.\`ownerId\` = ? AND i.\`deletedAt\` IS NULL
+       ORDER BY i.\`createdAt\` DESC
+       LIMIT ? OFFSET ?`,
+      [ownerId, limit, offset]
+    )
   ]);
 
-  const items = rows.map((row) => {
-    const pendingRequestsCount = row.borrowRequests.filter(
-      (req) => req.status === "PENDING"
-    ).length;
-    const activeBorrowing =
-      row.borrowRequests.find((req) => ACTIVE_BORROW_STATUSES.includes(req.status)) || null;
+  const total = Number(countRes.rows[0]?.total || 0);
+  const enriched = await attachImagesToItems(rowsRes.rows);
+  const itemIds = enriched.map((i) => i.id);
+
+  let reqRows = [];
+  if (itemIds.length) {
+    const reqRes = await db.query(
+      `SELECT br.*,
+              b.\`id\` AS b_id, b.\`fullName\` AS b_fullName,
+              b.\`department\` AS b_department, b.\`avatarColor\` AS b_avatarColor
+       FROM \`BorrowRequest\` br
+       JOIN \`User\` b ON b.\`id\` = br.\`borrowerId\`
+       WHERE br.\`itemId\` IN (?)
+         AND br.\`status\` IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURN_REQUESTED', 'OVERDUE')
+       ORDER BY br.\`createdAt\` DESC`,
+      [itemIds]
+    );
+    reqRows = reqRes.rows;
+  }
+
+  const reqByItem = new Map();
+  for (const r of reqRows) {
+    if (!reqByItem.has(r.itemId)) reqByItem.set(r.itemId, []);
+    reqByItem.get(r.itemId).push(r);
+  }
+
+  const items = enriched.map((row) => {
+    const itemReqs = reqByItem.get(row.id) || [];
+    const pendingRequestsCount = itemReqs.filter((r) => r.status === "PENDING").length;
+    const activeBorrowing = itemReqs.find((r) => ACTIVE_BORROW_STATUSES.includes(r.status)) || null;
 
     return {
       ...serializeItem(row),
@@ -236,7 +313,12 @@ async function getMyItems(ownerId, page = 1, limit = 50) {
             id: activeBorrowing.id,
             status: activeBorrowing.status.toLowerCase(),
             dueDate: formatDateOnly(activeBorrowing.dueDate || activeBorrowing.expectedReturnDate),
-            borrower: activeBorrowing.borrower
+            borrower: {
+              id: activeBorrowing.b_id,
+              fullName: activeBorrowing.b_fullName,
+              department: activeBorrowing.b_department,
+              avatarColor: activeBorrowing.b_avatarColor
+            }
           }
         : null
     };
@@ -255,85 +337,83 @@ async function getMyItems(ownerId, page = 1, limit = 50) {
 }
 
 async function getItemDetails(itemId) {
-  const existing = await prisma.item.findFirst({
-    where: {
-      id: itemId,
-      deletedAt: null,
-      owner: {
-        deletedAt: null,
-        isActive: true
-      }
-    }
-  });
+  const checkRes = await db.query(
+    `SELECT i.\`id\`
+     FROM \`Item\` i
+     JOIN \`User\` u ON u.\`id\` = i.\`ownerId\`
+     WHERE i.\`id\` = ?
+       AND i.\`deletedAt\` IS NULL
+       AND u.\`deletedAt\` IS NULL
+       AND u.\`isActive\` = 1
+     LIMIT 1`,
+    [itemId]
+  );
 
-  if (!existing) {
+  if (!checkRes.rows.length) {
     throw new AppError("Item not found.", 404);
   }
 
-  const updated = await prisma.item.update({
-    where: { id: existing.id },
-    data: { viewCount: { increment: 1 } },
-    include: {
-      images: true,
-      owner: true,
-      reviews: {
-        orderBy: { createdAt: "desc" },
-        take: 20,
-        include: {
-          reviewer: {
-            select: {
-              id: true,
-              fullName: true,
-              avatarColor: true,
-              avatarUrl: true
-            }
-          }
-        }
-      }
-    }
-  });
+  await db.query(
+    `UPDATE \`Item\` SET \`viewCount\` = \`viewCount\` + 1, \`updatedAt\` = CURRENT_TIMESTAMP(3) WHERE \`id\` = ?`,
+    [itemId]
+  );
 
-  const ownerReviews = await prisma.review.findMany({
-    where: { reviewedUserId: updated.ownerId },
-    orderBy: { createdAt: "desc" },
-    take: 10,
-    include: {
-      reviewer: {
-        select: {
-          id: true,
-          fullName: true,
-          avatarColor: true,
-          avatarUrl: true
-        }
-      },
-      item: {
-        select: {
-          id: true,
-          title: true
-        }
-      }
-    }
-  });
+  const updated = await fetchItemWithOwnerAndImages(itemId);
 
-  const itemDto = serializeItem(updated);
+  const [itemReviewsRes, ownerReviewsRes] = await Promise.all([
+    db.query(
+      `SELECT r.\`id\`, r.\`rating\`, r.\`comment\`, r.\`createdAt\`,
+              u.\`id\` AS rev_id, u.\`fullName\` AS rev_fullName,
+              u.\`avatarColor\` AS rev_avatarColor, u.\`avatarUrl\` AS rev_avatarUrl
+       FROM \`Review\` r
+       JOIN \`User\` u ON u.\`id\` = r.\`reviewerId\`
+       WHERE r.\`itemId\` = ?
+       ORDER BY r.\`createdAt\` DESC
+       LIMIT 20`,
+      [itemId]
+    ),
+    db.query(
+      `SELECT r.\`id\`, r.\`rating\`, r.\`comment\`, r.\`createdAt\`,
+              u.\`id\` AS rev_id, u.\`fullName\` AS rev_fullName,
+              u.\`avatarColor\` AS rev_avatarColor, u.\`avatarUrl\` AS rev_avatarUrl,
+              it.\`title\` AS itemTitle
+       FROM \`Review\` r
+       JOIN \`User\` u ON u.\`id\` = r.\`reviewerId\`
+       LEFT JOIN \`Item\` it ON it.\`id\` = r.\`itemId\`
+       WHERE r.\`reviewedUserId\` = ?
+       ORDER BY r.\`createdAt\` DESC
+       LIMIT 10`,
+      [updated.ownerId]
+    )
+  ]);
 
   return {
-    item: itemDto,
+    item: serializeItem(updated),
     owner: serializeOwnerSummary(updated.owner),
-    reviews: updated.reviews.map((rev) => ({
+    reviews: itemReviewsRes.rows.map((rev) => ({
       id: rev.id,
       rating: rev.rating,
       comment: rev.comment,
       createdAt: rev.createdAt,
-      reviewer: rev.reviewer
+      reviewer: {
+        id: rev.rev_id,
+        fullName: rev.rev_fullName,
+        avatarColor: rev.rev_avatarColor,
+        avatarUrl: rev.rev_avatarUrl
+      }
     })),
-    ownerReviews: ownerReviews.map((rev) => ({
+    ownerReviews: ownerReviewsRes.rows.map((rev) => ({
       id: rev.id,
       rating: rev.rating,
       comment: rev.comment,
-      itemTitle: rev.item?.title || null,
+      itemTitle: rev.itemTitle || null,
       createdAt: rev.createdAt,
-      reviewer: rev.reviewer
+      reviewer: {
+        id: rev.rev_id,
+        fullName: rev.rev_fullName,
+        avatarColor: rev.rev_avatarColor,
+        avatarUrl: rev.rev_avatarUrl
+      }
     }))
   };
 }
@@ -360,46 +440,53 @@ async function saveUploadedImages(files = []) {
 
 async function createItem(user, input, files = []) {
   const uploadedImages = await saveUploadedImages(files);
-
   const imagesToCreate = uploadedImages.length
     ? uploadedImages
     : [{ url: DEFAULT_PLACEHOLDER, storageKey: null, isPrimary: true, sortOrder: 0 }];
 
-  const item = await prisma.item.create({
-    data: {
-      ownerId: user.id,
-      title: input.title,
-      category: CATEGORY_TO_PRISMA[input.category],
-      description: input.description,
-      condition: CONDITION_TO_PRISMA[input.condition],
-      availabilityStatus: "AVAILABLE",
-      availableFrom: new Date(input.availableFrom),
-      availableUntil: new Date(input.availableUntil),
-      preferredDuration: input.preferredDuration || `${input.maxBorrowDays} days`,
-      maxBorrowDays: input.maxBorrowDays || 7,
-      instructions: input.instructions || null,
-      depositNotes: input.depositNotes || null,
-      college: user.college,
-      images: {
-        create: imagesToCreate
-      }
-    },
-    include: {
-      images: true,
-      owner: true
+  const itemId = generateId("item");
+
+  const created = await db.withTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO \`Item\` (
+        \`id\`, \`ownerId\`, \`title\`, \`category\`, \`description\`, \`condition\`,
+        \`availabilityStatus\`, \`availableFrom\`, \`availableUntil\`, \`preferredDuration\`,
+        \`maxBorrowDays\`, \`instructions\`, \`depositNotes\`, \`college\`, \`updatedAt\`
+      ) VALUES (?, ?, ?, ?, ?, ?, 'AVAILABLE', ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP(3))`,
+      [
+        itemId,
+        user.id,
+        input.title,
+        CATEGORY_TO_PRISMA[input.category],
+        input.description,
+        CONDITION_TO_PRISMA[input.condition],
+        new Date(input.availableFrom),
+        new Date(input.availableUntil),
+        input.preferredDuration || `${input.maxBorrowDays} days`,
+        input.maxBorrowDays || 7,
+        input.instructions || null,
+        input.depositNotes || null,
+        user.college
+      ]
+    );
+
+    for (const img of imagesToCreate) {
+      await client.query(
+        `INSERT INTO \`ItemImage\` (\`id\`, \`itemId\`, \`url\`, \`storageKey\`, \`isPrimary\`, \`sortOrder\`)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [generateId("img"), itemId, img.url, img.storageKey, img.isPrimary ? 1 : 0, img.sortOrder]
+      );
     }
+
+    return fetchItemWithOwnerAndImages(itemId, client);
   });
 
-  return { item: serializeItem(item) };
+  return { item: serializeItem(created) };
 }
 
 async function updateItem(itemId, user, input, files = []) {
-  const existing = await prisma.item.findFirst({
-    where: { id: itemId, deletedAt: null },
-    include: { images: true }
-  });
-
-  if (!existing) {
+  const existing = await fetchItemWithOwnerAndImages(itemId);
+  if (!existing || existing.deletedAt) {
     throw new AppError("Item not found.", 404);
   }
   if (existing.ownerId !== user.id) {
@@ -408,10 +495,10 @@ async function updateItem(itemId, user, input, files = []) {
 
   const nextAvailableFrom = input.availableFrom
     ? new Date(input.availableFrom)
-    : existing.availableFrom;
+    : new Date(existing.availableFrom);
   const nextAvailableUntil = input.availableUntil
     ? new Date(input.availableUntil)
-    : existing.availableUntil;
+    : new Date(existing.availableUntil);
 
   if (nextAvailableUntil < nextAvailableFrom) {
     throw new AppError("Available until must be on or after available from.", 422, [
@@ -420,37 +507,54 @@ async function updateItem(itemId, user, input, files = []) {
   }
 
   const uploadedImages = await saveUploadedImages(files);
+  const nextMaxDays = input.maxBorrowDays ?? existing.maxBorrowDays;
+  const nextPreferred =
+    input.preferredDuration !== undefined
+      ? input.preferredDuration || `${nextMaxDays} days`
+      : existing.preferredDuration;
 
-  const updated = await prisma.$transaction(async (tx) => {
+  const updated = await db.withTransaction(async (client) => {
     if (uploadedImages.length) {
-      await tx.itemImage.deleteMany({ where: { itemId: existing.id } });
+      await client.query(`DELETE FROM \`ItemImage\` WHERE \`itemId\` = ?`, [existing.id]);
+      for (const img of uploadedImages) {
+        await client.query(
+          `INSERT INTO \`ItemImage\` (\`id\`, \`itemId\`, \`url\`, \`storageKey\`, \`isPrimary\`, \`sortOrder\`)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [generateId("img"), existing.id, img.url, img.storageKey, img.isPrimary ? 1 : 0, img.sortOrder]
+        );
+      }
     }
 
-    return tx.item.update({
-      where: { id: existing.id },
-      data: {
-        title: input.title ?? existing.title,
-        category: input.category ? CATEGORY_TO_PRISMA[input.category] : existing.category,
-        description: input.description ?? existing.description,
-        condition: input.condition ? CONDITION_TO_PRISMA[input.condition] : existing.condition,
-        availableFrom: nextAvailableFrom,
-        availableUntil: nextAvailableUntil,
-        preferredDuration:
-          input.preferredDuration !== undefined
-            ? input.preferredDuration || `${input.maxBorrowDays ?? existing.maxBorrowDays} days`
-            : existing.preferredDuration,
-        maxBorrowDays: input.maxBorrowDays ?? existing.maxBorrowDays,
-        instructions:
-          input.instructions !== undefined ? input.instructions || null : existing.instructions,
-        depositNotes:
-          input.depositNotes !== undefined ? input.depositNotes || null : existing.depositNotes,
-        images: uploadedImages.length ? { create: uploadedImages } : undefined
-      },
-      include: {
-        images: true,
-        owner: true
-      }
-    });
+    await client.query(
+      `UPDATE \`Item\`
+       SET \`title\` = ?,
+           \`category\` = ?,
+           \`description\` = ?,
+           \`condition\` = ?,
+           \`availableFrom\` = ?,
+           \`availableUntil\` = ?,
+           \`preferredDuration\` = ?,
+           \`maxBorrowDays\` = ?,
+           \`instructions\` = ?,
+           \`depositNotes\` = ?,
+           \`updatedAt\` = CURRENT_TIMESTAMP(3)
+       WHERE \`id\` = ?`,
+      [
+        input.title ?? existing.title,
+        input.category ? CATEGORY_TO_PRISMA[input.category] : existing.category,
+        input.description ?? existing.description,
+        input.condition ? CONDITION_TO_PRISMA[input.condition] : existing.condition,
+        nextAvailableFrom,
+        nextAvailableUntil,
+        nextPreferred,
+        nextMaxDays,
+        input.instructions !== undefined ? input.instructions || null : existing.instructions,
+        input.depositNotes !== undefined ? input.depositNotes || null : existing.depositNotes,
+        existing.id
+      ]
+    );
+
+    return fetchItemWithOwnerAndImages(existing.id, client);
   });
 
   if (uploadedImages.length) {
@@ -465,50 +569,44 @@ async function updateItem(itemId, user, input, files = []) {
 }
 
 async function toggleAvailability(itemId, user, availabilityStatus) {
-  const existing = await prisma.item.findFirst({
-    where: { id: itemId, deletedAt: null },
-    include: { images: true, owner: true }
-  });
-
-  if (!existing) {
+  const existing = await fetchItemWithOwnerAndImages(itemId);
+  if (!existing || existing.deletedAt) {
     throw new AppError("Item not found.", 404);
   }
   if (existing.ownerId !== user.id) {
     throw new AppError("Only the item owner can update availability.", 403);
   }
-
   if (existing.availabilityStatus === "BORROWED") {
     throw new AppError("Cannot change availability while the item is borrowed.", 409);
   }
 
-  const activeBorrow = await prisma.borrowRequest.findFirst({
-    where: {
-      itemId: existing.id,
-      status: { in: ACTIVE_BORROW_STATUSES }
-    }
-  });
-  if (activeBorrow) {
+  const activeBorrow = await db.query(
+    `SELECT \`id\` FROM \`BorrowRequest\`
+     WHERE \`itemId\` = ? AND \`status\` IN ('APPROVED', 'BORROWED', 'RETURN_REQUESTED', 'OVERDUE')
+     LIMIT 1`,
+    [existing.id]
+  );
+  if (activeBorrow.rows.length) {
     throw new AppError("Cannot change availability while an active borrowing exists.", 409);
   }
 
-  const updated = await prisma.item.update({
-    where: { id: existing.id },
-    data: {
-      availabilityStatus: ITEM_STATUS_TO_PRISMA[availabilityStatus]
-    },
-    include: {
-      images: true,
-      owner: true
-    }
-  });
+  await db.query(
+    `UPDATE \`Item\`
+     SET \`availabilityStatus\` = ?, \`updatedAt\` = CURRENT_TIMESTAMP(3)
+     WHERE \`id\` = ?`,
+    [ITEM_STATUS_TO_PRISMA[availabilityStatus], existing.id]
+  );
 
+  const updated = await fetchItemWithOwnerAndImages(existing.id);
   return { item: serializeItem(updated) };
 }
 
 async function deleteItem(itemId, user) {
-  const existing = await prisma.item.findFirst({
-    where: { id: itemId, deletedAt: null }
-  });
+  const existingRes = await db.query(
+    `SELECT * FROM \`Item\` WHERE \`id\` = ? AND \`deletedAt\` IS NULL LIMIT 1`,
+    [itemId]
+  );
+  const existing = existingRes.rows[0];
 
   if (!existing) {
     throw new AppError("Item not found.", 404);
@@ -517,57 +615,47 @@ async function deleteItem(itemId, user) {
     throw new AppError("Only the item owner can delete this item.", 403);
   }
 
-  const activeBorrowing = await prisma.borrowRequest.findFirst({
-    where: {
-      itemId: existing.id,
-      status: { in: ACTIVE_BORROW_STATUSES }
-    }
-  });
-
-  if (activeBorrowing) {
+  const activeRes = await db.query(
+    `SELECT \`id\` FROM \`BorrowRequest\`
+     WHERE \`itemId\` = ? AND \`status\` IN ('APPROVED', 'BORROWED', 'RETURN_REQUESTED', 'OVERDUE')
+     LIMIT 1`,
+    [existing.id]
+  );
+  if (activeRes.rows.length) {
     throw new AppError(
       "Cannot delete this item while it has an approved or active borrowing.",
       409
     );
   }
 
-  await prisma.$transaction(async (tx) => {
-    await tx.item.update({
-      where: { id: existing.id },
-      data: {
-        deletedAt: new Date(),
-        availabilityStatus: "UNAVAILABLE"
+  await db.withTransaction(async (client) => {
+    await client.query(
+      `UPDATE \`Item\`
+       SET \`deletedAt\` = CURRENT_TIMESTAMP(3), \`availabilityStatus\` = 'UNAVAILABLE', \`updatedAt\` = CURRENT_TIMESTAMP(3)
+       WHERE \`id\` = ?`,
+      [existing.id]
+    );
+
+    const pendingRes = await client.query(
+      `SELECT \`id\` FROM \`BorrowRequest\` WHERE \`itemId\` = ? AND \`status\` = 'PENDING'`,
+      [existing.id]
+    );
+
+    if (pendingRes.rows.length) {
+      await client.query(
+        `UPDATE \`BorrowRequest\`
+         SET \`status\` = 'CANCELLED', \`rejectionReason\` = 'Item was removed by owner.', \`updatedAt\` = CURRENT_TIMESTAMP(3)
+         WHERE \`itemId\` = ? AND \`status\` = 'PENDING'`,
+        [existing.id]
+      );
+
+      for (const req of pendingRes.rows) {
+        await client.query(
+          `INSERT INTO \`BorrowStatusHistory\` (\`id\`, \`borrowRequestId\`, \`fromStatus\`, \`toStatus\`, \`changedById\`, \`note\`)
+           VALUES (?, ?, 'PENDING', 'CANCELLED', ?, 'Cancelled because item was removed.')`,
+          [generateId("bsh"), req.id, user.id]
+        );
       }
-    });
-
-    const pendingRequests = await tx.borrowRequest.findMany({
-      where: {
-        itemId: existing.id,
-        status: "PENDING"
-      }
-    });
-
-    if (pendingRequests.length) {
-      await tx.borrowRequest.updateMany({
-        where: {
-          itemId: existing.id,
-          status: "PENDING"
-        },
-        data: {
-          status: "CANCELLED",
-          rejectionReason: "Item was removed by owner."
-        }
-      });
-
-      await tx.borrowStatusHistory.createMany({
-        data: pendingRequests.map((req) => ({
-          borrowRequestId: req.id,
-          fromStatus: "PENDING",
-          toStatus: "CANCELLED",
-          changedById: user.id,
-          note: "Cancelled because item was removed."
-        }))
-      });
     }
   });
 }
@@ -575,6 +663,8 @@ async function deleteItem(itemId, user) {
 module.exports = {
   serializeItem,
   serializeOwnerSummary,
+  attachImagesToItems,
+  fetchItemWithOwnerAndImages,
   listItems,
   getFeaturedItems,
   getMyItems,
@@ -584,4 +674,3 @@ module.exports = {
   toggleAvailability,
   deleteItem
 };
-

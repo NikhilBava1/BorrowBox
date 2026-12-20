@@ -1,7 +1,8 @@
 const request = require("supertest");
 const bcrypt = require("bcrypt");
 const app = require("../server/app");
-const prisma = require("../server/src/config/db");
+const db = require("../server/src/config/db");
+const { generateId } = require("../server/src/utils/id");
 const { runOverdueAndDueSoonCheck } = require("../server/src/jobs/overdue.job");
 
 function dayOffsetISO(days) {
@@ -59,26 +60,22 @@ describe("BorrowBox API Integration Tests", () => {
   let borrowId;
 
   beforeAll(async () => {
-    await prisma.$connect();
+    await db.connect();
 
     const adminHash = await bcrypt.hash("Admin@123", 10);
-    const adminUser = await prisma.user.create({
-      data: {
-        fullName: "Test Admin",
-        studentId: `ADM_${suffix}`,
-        email: adminEmail,
-        passwordHash: adminHash,
-        college: `Test College ${suffix}`,
-        department: "Administration",
-        year: "Postgraduate",
-        mobile: "9876543219",
-        state: "Maharashtra",
-        district: "Pune",
-        city: "Pune",
-        role: "ADMIN"
-      }
-    });
-    adminId = adminUser.id;
+    adminId = generateId("adm");
+    await db.query(
+      `INSERT INTO \`User\` (
+        \`id\`, \`fullName\`, \`studentId\`, \`email\`, \`passwordHash\`, \`college\`,
+        \`department\`, \`year\`, \`mobile\`, \`state\`, \`district\`, \`city\`,
+        \`role\`, \`updatedAt\`
+      ) VALUES (
+        ?, 'Test Admin', ?, ?, ?, ?,
+        'Administration', 'Postgraduate', '9876543219', 'Maharashtra', 'Pune', 'Pune',
+        'ADMIN', CURRENT_TIMESTAMP(3)
+      )`,
+      [adminId, `ADM_${suffix}`, adminEmail, adminHash, `Test College ${suffix}`]
+    );
     createdUserIds.push(adminId);
 
     ownerAgent = request.agent(app);
@@ -88,23 +85,21 @@ describe("BorrowBox API Integration Tests", () => {
 
   afterAll(async () => {
     if (createdBorrowIds.length) {
-      await prisma.review.deleteMany({ where: { borrowRequestId: { in: createdBorrowIds } } });
-      await prisma.borrowStatusHistory.deleteMany({
-        where: { borrowRequestId: { in: createdBorrowIds } }
-      });
-      await prisma.borrowRequest.deleteMany({ where: { id: { in: createdBorrowIds } } });
+      await db.query(`DELETE FROM \`Review\` WHERE \`borrowRequestId\` IN (?)`, [createdBorrowIds]);
+      await db.query(`DELETE FROM \`BorrowStatusHistory\` WHERE \`borrowRequestId\` IN (?)`, [createdBorrowIds]);
+      await db.query(`DELETE FROM \`BorrowRequest\` WHERE \`id\` IN (?)`, [createdBorrowIds]);
     }
     if (createdItemIds.length) {
-      await prisma.itemImage.deleteMany({ where: { itemId: { in: createdItemIds } } });
-      await prisma.item.deleteMany({ where: { id: { in: createdItemIds } } });
+      await db.query(`DELETE FROM \`ItemImage\` WHERE \`itemId\` IN (?)`, [createdItemIds]);
+      await db.query(`DELETE FROM \`Item\` WHERE \`id\` IN (?)`, [createdItemIds]);
     }
     if (createdUserIds.length) {
-      await prisma.notification.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.refreshToken.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.passwordResetToken.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+      await db.query(`DELETE FROM \`Notification\` WHERE \`userId\` IN (?)`, [createdUserIds]);
+      await db.query(`DELETE FROM \`RefreshToken\` WHERE \`userId\` IN (?)`, [createdUserIds]);
+      await db.query(`DELETE FROM \`PasswordResetToken\` WHERE \`userId\` IN (?)`, [createdUserIds]);
+      await db.query(`DELETE FROM \`User\` WHERE \`id\` IN (?)`, [createdUserIds]);
     }
-    await prisma.$disconnect();
+    await db.disconnect();
   });
 
   describe("1. Authentication & Sessions", () => {
@@ -182,7 +177,6 @@ describe("BorrowBox API Integration Tests", () => {
       itemId = createRes.body.data.item.id;
       createdItemIds.push(itemId);
 
-      // Create an unavailable item for guard test
       const unavailRes = await ownerAgent
         .post("/api/v1/items")
         .field("title", `Unavailable Multimeter ${suffix}`)
@@ -199,17 +193,14 @@ describe("BorrowBox API Integration Tests", () => {
         .patch(`/api/v1/items/${unavailableItemId}/availability`)
         .send({ availabilityStatus: "unavailable" });
 
-      // Unauthorized edit by borrower -> 403
       const unauthEdit = await borrowerAgent
         .patch(`/api/v1/items/${itemId}`)
         .send({ title: "Hijacked Item" });
       expect(unauthEdit.status).toBe(403);
 
-      // Unauthorized delete by borrower -> 403
       const unauthDel = await borrowerAgent.delete(`/api/v1/items/${itemId}`);
       expect(unauthDel.status).toBe(403);
 
-      // Details increments viewCount
       const detail1 = await borrowerAgent.get(`/api/v1/items/${itemId}`);
       expect(detail1.status).toBe(200);
       expect(detail1.body.data.item.viewCount).toBe(1);
@@ -217,7 +208,6 @@ describe("BorrowBox API Integration Tests", () => {
       const detail2 = await borrowerAgent.get(`/api/v1/items/${itemId}`);
       expect(detail2.body.data.item.viewCount).toBe(2);
 
-      // Browse search finds item
       const browseRes = await borrowerAgent.get(`/api/v1/items?q=${encodeURIComponent(suffix)}`);
       expect(browseRes.status).toBe(200);
       expect(browseRes.body.data.items.some((i) => i.id === itemId)).toBe(true);
@@ -262,7 +252,6 @@ describe("BorrowBox API Integration Tests", () => {
       borrowId = req1.body.data.borrowing.id;
       createdBorrowIds.push(borrowId);
 
-      // Second overlapping pending request created before approval
       const req2 = await borrowerAgent.post("/api/v1/borrowings").send({
         itemId,
         startDate: dayOffsetISO(2),
@@ -273,52 +262,43 @@ describe("BorrowBox API Integration Tests", () => {
       const overlapId = req2.body.data.borrowing.id;
       createdBorrowIds.push(overlapId);
 
-      // Approve first request
       const approve1 = await ownerAgent.patch(`/api/v1/borrowings/${borrowId}/approve`).send({});
       expect(approve1.status).toBe(200);
       expect(approve1.body.data.borrowing.status).toBe("approved");
 
-      // Approving overlapping second request must fail with 409
       const approve2 = await ownerAgent.patch(`/api/v1/borrowings/${overlapId}/approve`).send({});
       expect(approve2.status).toBe(409);
 
-      // Reject the overlapping request cleanly
       const reject2 = await ownerAgent
         .patch(`/api/v1/borrowings/${overlapId}/reject`)
         .send({ reason: "Dates already booked" });
       expect(reject2.status).toBe(200);
 
-      // Owner cannot delete item while approved/active borrowing exists
       const deleteBlocked = await ownerAgent.delete(`/api/v1/items/${itemId}`);
       expect(deleteBlocked.status).toBe(409);
     });
 
     it("executes pickup -> initiate-return -> confirm-return -> timeline & borrower-only review", async () => {
-      // Confirm pickup
       const pickupRes = await ownerAgent.patch(`/api/v1/borrowings/${borrowId}/pickup`).send({});
       expect(pickupRes.status).toBe(200);
       expect(pickupRes.body.data.borrowing.status).toBe("borrowed");
 
-      // Initiate return (borrower)
       const initReturnRes = await borrowerAgent
         .patch(`/api/v1/borrowings/${borrowId}/initiate-return`)
         .send({ note: "Placed on lab desk" });
       expect(initReturnRes.status).toBe(200);
       expect(initReturnRes.body.data.borrowing.status).toBe("return_requested");
 
-      // Confirm return (owner)
       const confirmReturnRes = await ownerAgent
         .patch(`/api/v1/borrowings/${borrowId}/confirm-return`)
         .send({ returnConditionNote: "Returned in perfect condition" });
       expect(confirmReturnRes.status).toBe(200);
       expect(confirmReturnRes.body.data.borrowing.status).toBe("returned");
 
-      // Timeline has all 5 transitions
       const timelineRes = await borrowerAgent.get(`/api/v1/borrowings/${borrowId}/timeline`);
       expect(timelineRes.status).toBe(200);
       expect(timelineRes.body.data.history.length).toBe(5);
 
-      // Owner cannot review the borrower -> 403
       const ownerReviewRes = await ownerAgent.post("/api/v1/reviews").send({
         borrowRequestId: borrowId,
         rating: 5,
@@ -326,7 +306,6 @@ describe("BorrowBox API Integration Tests", () => {
       });
       expect(ownerReviewRes.status).toBe(403);
 
-      // Borrower can review -> 201
       const borrowerReviewRes = await borrowerAgent.post("/api/v1/reviews").send({
         borrowRequestId: borrowId,
         rating: 5,
@@ -334,7 +313,6 @@ describe("BorrowBox API Integration Tests", () => {
       });
       expect(borrowerReviewRes.status).toBe(201);
 
-      // Duplicate review blocked -> 409
       const dupReviewRes = await borrowerAgent.post("/api/v1/reviews").send({
         borrowRequestId: borrowId,
         rating: 4,
@@ -344,25 +322,33 @@ describe("BorrowBox API Integration Tests", () => {
     });
 
     it("marks past-due borrowed items as OVERDUE via cron job", async () => {
-      const overdueBorrow = await prisma.borrowRequest.create({
-        data: {
-          itemId: unavailableItemId,
+      const overdueId = generateId("req");
+      await db.query(
+        `INSERT INTO \`BorrowRequest\` (
+          \`id\`, \`itemId\`, \`borrowerId\`, \`ownerId\`, \`startDate\`, \`expectedReturnDate\`,
+          \`borrowDate\`, \`dueDate\`, \`status\`, \`updatedAt\`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'BORROWED', CURRENT_TIMESTAMP(3))`,
+        [
+          overdueId,
+          unavailableItemId,
           borrowerId,
           ownerId,
-          startDate: new Date(dayOffsetISO(-10)),
-          expectedReturnDate: new Date(dayOffsetISO(-2)),
-          borrowDate: new Date(dayOffsetISO(-10)),
-          dueDate: new Date(dayOffsetISO(-2)),
-          status: "BORROWED"
-        }
-      });
-      createdBorrowIds.push(overdueBorrow.id);
+          new Date(dayOffsetISO(-10)),
+          new Date(dayOffsetISO(-2)),
+          new Date(dayOffsetISO(-10)),
+          new Date(dayOffsetISO(-2))
+        ]
+      );
+      createdBorrowIds.push(overdueId);
 
       const jobResult = await runOverdueAndDueSoonCheck();
       expect(jobResult.markedOverdueCount).toBeGreaterThanOrEqual(1);
 
-      const updated = await prisma.borrowRequest.findUnique({ where: { id: overdueBorrow.id } });
-      expect(updated.status).toBe("OVERDUE");
+      const updatedRes = await db.query(
+        `SELECT \`status\` FROM \`BorrowRequest\` WHERE \`id\` = ?`,
+        [overdueId]
+      );
+      expect(updatedRes.rows[0].status).toBe("OVERDUE");
     });
   });
 
@@ -381,7 +367,6 @@ describe("BorrowBox API Integration Tests", () => {
       expect(statsRes.status).toBe(200);
       expect(statsRes.body.data.totalUsers).toBeGreaterThanOrEqual(3);
 
-      // Deactivate borrower and verify login is blocked
       const deactivateRes = await adminAgent
         .patch(`/api/v1/admin/users/${borrowerId}/status`)
         .send({ isActive: false });
@@ -394,7 +379,6 @@ describe("BorrowBox API Integration Tests", () => {
       });
       expect(blockedLogin.status).toBe(403);
 
-      // Admin removes the completed test item
       const removeRes = await adminAgent
         .delete(`/api/v1/admin/items/${itemId}`)
         .send({ reason: "End of test cleanup" });
@@ -402,4 +386,3 @@ describe("BorrowBox API Integration Tests", () => {
     });
   });
 });
-

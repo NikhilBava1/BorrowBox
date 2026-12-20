@@ -1,12 +1,12 @@
 # BorrowBox — College Item Borrowing & Sharing Platform
 
-BorrowBox is a full-stack college community sharing platform (MCA Mini Project) built with **Node.js + Express**, **PostgreSQL + Prisma ORM**, and a **Bootstrap 5.3 + Vanilla JS** frontend served from one unified server.
+BorrowBox is a full-stack college community sharing platform (MCA Mini Project) built with **Node.js + Express**, **MySQL (`mysql2`)**, and a **Bootstrap 5.3 + Vanilla JS** frontend served from one unified server.
 
 ---
 
 ## Tech Stack
 
-- **Backend:** Node.js (LTS), Express, Prisma ORM, PostgreSQL
+- **Backend:** Node.js (LTS), Express, MySQL (`mysql2` connection pool + parameterized SQL)
 - **Auth & Security:** JWT access + rotating refresh tokens in `httpOnly` `sameSite` cookies, `bcrypt` password hashing, `helmet`, `cors`, `express-rate-limit`, input sanitization, Zod validation
 - **File Uploads:** Multer with pluggable storage adapter (`/uploads` local dev storage ready for Cloudinary/S3)
 - **Email & Scheduling:** Nodemailer (SMTP or Ethereal/JSON dev fallback), `node-cron` daily overdue & due-soon reminder job
@@ -36,15 +36,15 @@ BorrowBox/
 │   ├── admin.html              # Admin console page (role === "ADMIN")
 │   └── *.html                  # Public and logged-in application pages
 ├── server/
-│   ├── prisma/
-│   │   ├── schema.prisma       # Normalized PostgreSQL schema
-│   │   ├── migrations/         # Prisma database migrations
+│   ├── db/
+│   │   ├── schema.sql          # Normalized MySQL DDL schema
+│   │   ├── migrate.js          # Plain SQL schema runner (`npm run db:migrate`)
 │   │   └── seed.js             # Idempotent seed (demo student, admin, items, etc.)
 │   ├── src/
-│   │   ├── config/             # env.js, db.js, swagger.js
+│   │   ├── config/             # env.js, db.js (mysql2 Pool), swagger.js
 │   │   ├── routes/             # Express v1 route definitions + OpenAPI annotations
 │   │   ├── controllers/        # Thin HTTP controllers
-│   │   ├── services/           # Business logic & Prisma transactions
+│   │   ├── services/           # Business logic & SQL transactions (`FOR UPDATE`)
 │   │   ├── validators/         # Zod request schemas
 │   │   ├── middlewares/        # auth, validate, sanitize, rateLimiter, upload, errorHandler
 │   │   ├── utils/              # apiResponse, AppError, cookies, jwt, mailer, storage, reputation
@@ -67,21 +67,22 @@ BorrowBox/
 1. **Install dependencies**
    ```powershell
    npm install
-   npm run prisma:generate
    ```
 
 2. **Configure environment**
    ```powershell
    Copy-Item .env.example .env
    ```
-   Update `DATABASE_URL` and JWT secrets inside `.env`. Example with Docker PostgreSQL:
-   ```powershell
-   docker run --name borrowbox-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=borrowbox -p 5432:5432 -d postgres:16
-   ```
+   Update `DATABASE_URL` and JWT secrets inside `.env`.
+   - **XAMPP MySQL:** start MySQL in XAMPP Control Panel and set `DATABASE_URL=mysql://root:@localhost:3306/borrowbox`
+   - **Docker MySQL:**
+     ```powershell
+     docker run --name borrowbox-mysql -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=borrowbox -p 3306:3306 -d mysql:8
+     ```
 
-3. **Run migrations & seed**
+3. **Run SQL schema migration & seed**
    ```powershell
-   npm run db:migrate -- --name init
+   npm run db:migrate
    npm run db:seed
    ```
 
@@ -141,8 +142,8 @@ Impact metrics on `GET /api/v1/stats/impact` sum category-specific reuse savings
 
 1. **Provision PostgreSQL** on **Neon** or **Supabase** and copy the connection string (`?sslmode=require`).
 2. **Create a Web Service** on **Render** or **Railway** pointing to this repository:
-   - **Build Command:** `npm install && npm run prisma:generate`
-   - **Pre-Deploy / Release Command:** `npm run db:deploy`
+   - **Build Command:** `npm install`
+   - **Pre-Deploy / Release Command:** `npm run db:migrate`
    - **Start Command:** `npm start`
 3. **Environment Variables** in production:
    - `NODE_ENV=production`

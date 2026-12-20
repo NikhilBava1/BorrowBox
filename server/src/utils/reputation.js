@@ -1,51 +1,46 @@
-const prisma = require("../config/db");
+const db = require("../config/db");
 
-async function recalculateUserReputation(userId, tx = prisma) {
-  const [reviewAgg, returnedAsBorrower] = await Promise.all([
-    tx.review.aggregate({
-      where: { reviewedUserId: userId },
-      _avg: { rating: true },
-      _count: { id: true }
-    }),
-    tx.borrowRequest.findMany({
-      where: {
-        borrowerId: userId,
-        status: "RETURNED"
-      },
-      select: {
-        dueDate: true,
-        expectedReturnDate: true,
-        actualReturnDate: true
-      }
-    })
-  ]);
+async function recalculateUserReputation(userId, client = db) {
+  const reviewRes = await client.query(
+    `SELECT COUNT(*) AS reviewCount, COALESCE(AVG(\`rating\`), 0) AS avgRating
+     FROM \`Review\`
+     WHERE \`reviewedUserId\` = ?`,
+    [userId]
+  );
+  const returnedRes = await client.query(
+    `SELECT \`dueDate\`, \`expectedReturnDate\`, \`actualReturnDate\`
+     FROM \`BorrowRequest\`
+     WHERE \`borrowerId\` = ? AND \`status\` = 'RETURNED'`,
+    [userId]
+  );
 
-  const reviewCount = reviewAgg._count.id || 0;
-  const avgRating = reviewCount ? Math.round((reviewAgg._avg.rating || 0) * 10) / 10 : 0;
+  const reviewCount = Number(reviewRes.rows[0]?.reviewCount || 0);
+  const avgRating = reviewCount
+    ? Math.round((Number(reviewRes.rows[0].avgRating) || 0) * 10) / 10
+    : 0;
 
+  const returnedRows = returnedRes.rows;
   let onTimeScore = 100;
-  if (returnedAsBorrower.length > 0) {
-    const onTimeCount = returnedAsBorrower.filter((r) => {
+  if (returnedRows.length > 0) {
+    const onTimeCount = returnedRows.filter((r) => {
       const due = r.dueDate || r.expectedReturnDate;
       if (!r.actualReturnDate || !due) return true;
       const dueDay = new Date(due).toISOString().slice(0, 10);
       const returnDay = new Date(r.actualReturnDate).toISOString().slice(0, 10);
       return returnDay <= dueDay;
     }).length;
-    onTimeScore = (onTimeCount / returnedAsBorrower.length) * 100;
+    onTimeScore = (onTimeCount / returnedRows.length) * 100;
   }
 
   const reviewScore = reviewCount > 0 ? (avgRating / 5) * 100 : 100;
   const reliabilityScore = Math.round((onTimeScore * 0.6 + reviewScore * 0.4) * 10) / 10;
 
-  await tx.user.update({
-    where: { id: userId },
-    data: {
-      rating: avgRating,
-      reviewCount,
-      reliabilityScore
-    }
-  });
+  await client.query(
+    `UPDATE \`User\`
+     SET \`rating\` = ?, \`reviewCount\` = ?, \`reliabilityScore\` = ?, \`updatedAt\` = CURRENT_TIMESTAMP(3)
+     WHERE \`id\` = ?`,
+    [avgRating, reviewCount, reliabilityScore, userId]
+  );
 
   return { avgRating, reviewCount, reliabilityScore };
 }
@@ -53,4 +48,3 @@ async function recalculateUserReputation(userId, tx = prisma) {
 module.exports = {
   recalculateUserReputation
 };
-

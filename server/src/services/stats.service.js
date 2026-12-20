@@ -1,7 +1,7 @@
-const prisma = require("../config/db");
+const db = require("../config/db");
 const { PRISMA_TO_CATEGORY } = require("../utils/enumMappers");
-const { serializeItem } = require("./item.service");
-const { serializeBorrowing } = require("./borrowing.service");
+const { serializeItem, attachImagesToItems } = require("./item.service");
+const { serializeBorrowing, hydrateBorrowings } = require("./borrowing.service");
 
 const COMPLETED_OR_ACTIVE_STATUSES = [
   "BORROWED",
@@ -10,7 +10,6 @@ const COMPLETED_OR_ACTIVE_STATUSES = [
   "OVERDUE"
 ];
 
-// Documented sustainability & savings factors per completed reuse transaction by category
 const IMPACT_FACTORS = {
   BOOKS_AND_NOTES: { moneyInr: 450, co2Kg: 1.2, wasteKg: 0.5 },
   ELECTRONICS: { moneyInr: 2500, co2Kg: 12.0, wasteKg: 1.8 },
@@ -23,13 +22,20 @@ const IMPACT_FACTORS = {
 const ALL_CATEGORIES_ENUM = Object.keys(IMPACT_FACTORS);
 
 async function getPublicStats() {
-  const [itemsShared, activeStudents, successfulBorrowings, returnedCount] = await Promise.all([
-    prisma.item.count({ where: { deletedAt: null } }),
-    prisma.user.count({ where: { deletedAt: null, isActive: true } }),
-    prisma.borrowRequest.count({ where: { status: { in: COMPLETED_OR_ACTIVE_STATUSES } } }),
-    prisma.borrowRequest.count({ where: { status: "RETURNED" } })
+  const [itemsRes, usersRes, borrowingsRes, returnedRes] = await Promise.all([
+    db.query(`SELECT COUNT(*) AS count FROM \`Item\` WHERE \`deletedAt\` IS NULL`),
+    db.query(`SELECT COUNT(*) AS count FROM \`User\` WHERE \`deletedAt\` IS NULL AND \`isActive\` = 1`),
+    db.query(
+      `SELECT COUNT(*) AS count FROM \`BorrowRequest\` WHERE \`status\` IN (?)`,
+      [COMPLETED_OR_ACTIVE_STATUSES]
+    ),
+    db.query(`SELECT COUNT(*) AS count FROM \`BorrowRequest\` WHERE \`status\` = 'RETURNED'`)
   ]);
 
+  const itemsShared = Number(itemsRes.rows[0]?.count || 0);
+  const activeStudents = Number(usersRes.rows[0]?.count || 0);
+  const successfulBorrowings = Number(borrowingsRes.rows[0]?.count || 0);
+  const returnedCount = Number(returnedRes.rows[0]?.count || 0);
   const returnRatePercent =
     successfulBorrowings > 0
       ? Math.round((returnedCount / successfulBorrowings) * 100)
@@ -51,67 +57,68 @@ async function getDashboardStats(user) {
   inTwoDays.setUTCHours(23, 59, 59, 999);
 
   const [
-    itemsListed,
-    activeBorrowingsRows,
-    pendingRequestsRows,
-    itemsSharedCount,
-    recentItemsRows,
-    categoryGroups
+    itemsListedRes,
+    activeBorrowingsRes,
+    pendingRequestsRes,
+    itemsSharedRes,
+    recentItemsRes,
+    categoryGroupsRes
   ] = await Promise.all([
-    prisma.item.count({ where: { ownerId: user.id, deletedAt: null } }),
-    prisma.borrowRequest.findMany({
-      where: {
-        borrowerId: user.id,
-        status: { in: ["BORROWED", "RETURN_REQUESTED", "OVERDUE"] }
-      },
-      orderBy: [{ dueDate: "asc" }, { expectedReturnDate: "asc" }],
-      include: {
-        item: { include: { images: true, owner: true } },
-        owner: true,
-        borrower: true
-      }
-    }),
-    prisma.borrowRequest.findMany({
-      where: {
-        ownerId: user.id,
-        status: "PENDING"
-      },
-      orderBy: { createdAt: "desc" },
-      include: {
-        item: { include: { images: true, owner: true } },
-        borrower: true,
-        owner: true
-      }
-    }),
-    prisma.borrowRequest.count({
-      where: {
-        ownerId: user.id,
-        status: { in: COMPLETED_OR_ACTIVE_STATUSES }
-      }
-    }),
-    prisma.item.findMany({
-      where: {
-        deletedAt: null,
-        owner: { deletedAt: null, isActive: true }
-      },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-      include: { images: true, owner: true }
-    }),
-    prisma.item.groupBy({
-      by: ["category"],
-      where: { deletedAt: null },
-      _count: { id: true }
-    })
+    db.query(
+      `SELECT COUNT(*) AS count FROM \`Item\` WHERE \`ownerId\` = ? AND \`deletedAt\` IS NULL`,
+      [user.id]
+    ),
+    db.query(
+      `SELECT * FROM \`BorrowRequest\`
+       WHERE \`borrowerId\` = ? AND \`status\` IN ('BORROWED', 'RETURN_REQUESTED', 'OVERDUE')
+       ORDER BY (\`dueDate\` IS NULL) ASC, \`dueDate\` ASC, \`expectedReturnDate\` ASC`,
+      [user.id]
+    ),
+    db.query(
+      `SELECT * FROM \`BorrowRequest\`
+       WHERE \`ownerId\` = ? AND \`status\` = 'PENDING'
+       ORDER BY \`createdAt\` DESC`,
+      [user.id]
+    ),
+    db.query(
+      `SELECT COUNT(*) AS count FROM \`BorrowRequest\`
+       WHERE \`ownerId\` = ? AND \`status\` IN (?)`,
+      [user.id, COMPLETED_OR_ACTIVE_STATUSES]
+    ),
+    db.query(
+      `SELECT i.*,
+              u.\`id\` AS owner_id, u.\`fullName\` AS owner_fullName,
+              u.\`college\` AS owner_college, u.\`department\` AS owner_department,
+              u.\`year\` AS owner_year, u.\`avatarUrl\` AS owner_avatarUrl,
+              u.\`avatarColor\` AS owner_avatarColor, u.\`rating\` AS owner_rating,
+              u.\`reviewCount\` AS owner_reviewCount, u.\`reliabilityScore\` AS owner_reliabilityScore
+       FROM \`Item\` i
+       JOIN \`User\` u ON u.\`id\` = i.\`ownerId\`
+       WHERE i.\`deletedAt\` IS NULL AND u.\`deletedAt\` IS NULL AND u.\`isActive\` = 1
+       ORDER BY i.\`createdAt\` DESC
+       LIMIT 5`
+    ),
+    db.query(
+      `SELECT \`category\`, COUNT(*) AS count
+       FROM \`Item\`
+       WHERE \`deletedAt\` IS NULL
+       GROUP BY \`category\``
+    )
   ]);
 
-  const activeBorrowings = activeBorrowingsRows.map(serializeBorrowing);
+  const [hydratedActive, hydratedPending, hydratedRecent] = await Promise.all([
+    hydrateBorrowings(activeBorrowingsRes.rows),
+    hydrateBorrowings(pendingRequestsRes.rows.slice(0, 4)),
+    attachImagesToItems(recentItemsRes.rows)
+  ]);
+
+  const activeBorrowings = hydratedActive.map(serializeBorrowing);
   const dueSoon = activeBorrowings.filter((b) => {
     if (!b.dueDate) return false;
     return new Date(`${b.dueDate}T00:00:00.000Z`) <= inTwoDays;
   });
 
-  const groupMap = Object.fromEntries(categoryGroups.map((g) => [g.category, g._count.id]));
+  const groupMap = Object.fromEntries(categoryGroupsRes.rows.map((g) => [g.category, Number(g.count)]));
   const categoryBreakdown = ALL_CATEGORIES_ENUM.map((catEnum) => ({
     category: PRISMA_TO_CATEGORY[catEnum],
     count: groupMap[catEnum] || 0
@@ -119,17 +126,17 @@ async function getDashboardStats(user) {
 
   return {
     counts: {
-      itemsListed,
+      itemsListed: Number(itemsListedRes.rows[0]?.count || 0),
       activeBorrowings: activeBorrowings.length,
-      pendingRequests: pendingRequestsRows.length,
-      itemsShared: itemsSharedCount,
+      pendingRequests: pendingRequestsRes.rows.length,
+      itemsShared: Number(itemsSharedRes.rows[0]?.count || 0),
       dueSoonCount: dueSoon.length,
-      rating: user.rating,
-      reliabilityScore: user.reliabilityScore
+      rating: Number(user.rating || 0),
+      reliabilityScore: Number(user.reliabilityScore ?? 100)
     },
-    recentItems: recentItemsRows.map(serializeItem),
+    recentItems: hydratedRecent.map(serializeItem),
     activeBorrowings: activeBorrowings.slice(0, 4),
-    pendingRequests: pendingRequestsRows.slice(0, 4).map(serializeBorrowing),
+    pendingRequests: hydratedPending.map(serializeBorrowing),
     dueSoon,
     categoryBreakdown
   };
@@ -137,47 +144,54 @@ async function getDashboardStats(user) {
 
 async function getImpactStats() {
   const [
-    itemsShared,
-    successfulBorrowings,
-    returnedBorrowings,
-    activeUsers,
-    categoryGroups
+    itemsSharedRes,
+    successfulRes,
+    returnedRes,
+    activeUsersRes,
+    categoryGroupsRes
   ] = await Promise.all([
-    prisma.item.count({ where: { deletedAt: null } }),
-    prisma.borrowRequest.count({ where: { status: { in: COMPLETED_OR_ACTIVE_STATUSES } } }),
-    prisma.borrowRequest.findMany({
-      where: { status: "RETURNED" },
-      select: {
-        item: { select: { category: true } }
-      }
-    }),
-    prisma.user.count({ where: { deletedAt: null, isActive: true } }),
-    prisma.item.groupBy({
-      by: ["category"],
-      where: { deletedAt: null },
-      _count: { id: true }
-    })
+    db.query(`SELECT COUNT(*) AS count FROM \`Item\` WHERE \`deletedAt\` IS NULL`),
+    db.query(
+      `SELECT COUNT(*) AS count FROM \`BorrowRequest\` WHERE \`status\` IN (?)`,
+      [COMPLETED_OR_ACTIVE_STATUSES]
+    ),
+    db.query(
+      `SELECT i.\`category\`
+       FROM \`BorrowRequest\` br
+       JOIN \`Item\` i ON i.\`id\` = br.\`itemId\`
+       WHERE br.\`status\` = 'RETURNED'`
+    ),
+    db.query(`SELECT COUNT(*) AS count FROM \`User\` WHERE \`deletedAt\` IS NULL AND \`isActive\` = 1`),
+    db.query(
+      `SELECT \`category\`, COUNT(*) AS count
+       FROM \`Item\`
+       WHERE \`deletedAt\` IS NULL
+       GROUP BY \`category\``
+    )
   ]);
 
   let estimatedMoneySavedInr = 0;
   let estimatedCo2AvoidedKg = 0;
   let estimatedWasteAvoidedKg = 0;
 
-  for (const row of returnedBorrowings) {
-    const cat = row.item?.category || "OTHER_ESSENTIALS";
+  for (const row of returnedRes.rows) {
+    const cat = row.category || "OTHER_ESSENTIALS";
     const factor = IMPACT_FACTORS[cat] || IMPACT_FACTORS.OTHER_ESSENTIALS;
     estimatedMoneySavedInr += factor.moneyInr;
     estimatedCo2AvoidedKg += factor.co2Kg;
     estimatedWasteAvoidedKg += factor.wasteKg;
   }
 
-  const completedReturns = returnedBorrowings.length;
+  const itemsShared = Number(itemsSharedRes.rows[0]?.count || 0);
+  const successfulBorrowings = Number(successfulRes.rows[0]?.count || 0);
+  const completedReturns = returnedRes.rows.length;
+  const activeUsers = Number(activeUsersRes.rows[0]?.count || 0);
   const returnRatePercent =
     successfulBorrowings > 0
       ? Math.round((completedReturns / successfulBorrowings) * 100)
       : 100;
 
-  const groupMap = Object.fromEntries(categoryGroups.map((g) => [g.category, g._count.id]));
+  const groupMap = Object.fromEntries(categoryGroupsRes.rows.map((g) => [g.category, Number(g.count)]));
   const categoryBreakdown = ALL_CATEGORIES_ENUM.map((catEnum) => ({
     category: PRISMA_TO_CATEGORY[catEnum],
     count: groupMap[catEnum] || 0
@@ -203,4 +217,3 @@ module.exports = {
   getDashboardStats,
   getImpactStats
 };
-

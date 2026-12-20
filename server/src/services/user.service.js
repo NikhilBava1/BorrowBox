@@ -1,64 +1,80 @@
-const prisma = require("../config/db");
+const db = require("../config/db");
 const AppError = require("../utils/AppError");
 const storage = require("../utils/storage");
 const { sanitizeUser } = require("./auth.service");
 
 async function getUserProfile(targetUserId) {
-  const user = await prisma.user.findFirst({
-    where: {
-      id: targetUserId,
-      deletedAt: null,
-      isActive: true
-    }
-  });
+  const userRes = await db.query(
+    `SELECT * FROM \`User\`
+     WHERE \`id\` = ? AND \`deletedAt\` IS NULL AND \`isActive\` = 1
+     LIMIT 1`,
+    [targetUserId]
+  );
+  const user = userRes.rows[0];
 
   if (!user) {
     throw new AppError("User profile not found.", 404);
   }
 
-  const [itemsListed, itemsBorrowed, itemsLent, reviews] = await Promise.all([
-    prisma.item.count({
-      where: { ownerId: user.id, deletedAt: null }
-    }),
-    prisma.borrowRequest.count({
-      where: {
-        borrowerId: user.id,
-        status: { in: ["BORROWED", "RETURN_REQUESTED", "RETURNED", "OVERDUE"] }
-      }
-    }),
-    prisma.borrowRequest.count({
-      where: {
-        ownerId: user.id,
-        status: { in: ["BORROWED", "RETURN_REQUESTED", "RETURNED", "OVERDUE"] }
-      }
-    }),
-    prisma.review.findMany({
-      where: { reviewedUserId: user.id },
-      orderBy: { createdAt: "desc" },
-      take: 10,
-      include: {
-        reviewer: {
-          select: {
-            id: true,
-            fullName: true,
-            avatarColor: true,
-            avatarUrl: true
-          }
-        },
-        item: {
-          select: { id: true, title: true }
-        }
-      }
-    })
+  const [itemsListedRes, itemsBorrowedRes, itemsLentRes, reviewsRes] = await Promise.all([
+    db.query(
+      `SELECT COUNT(*) AS count FROM \`Item\`
+       WHERE \`ownerId\` = ? AND \`deletedAt\` IS NULL`,
+      [user.id]
+    ),
+    db.query(
+      `SELECT COUNT(*) AS count FROM \`BorrowRequest\`
+       WHERE \`borrowerId\` = ? AND \`status\` IN ('BORROWED', 'RETURN_REQUESTED', 'RETURNED', 'OVERDUE')`,
+      [user.id]
+    ),
+    db.query(
+      `SELECT COUNT(*) AS count FROM \`BorrowRequest\`
+       WHERE \`ownerId\` = ? AND \`status\` IN ('BORROWED', 'RETURN_REQUESTED', 'RETURNED', 'OVERDUE')`,
+      [user.id]
+    ),
+    db.query(
+      `SELECT r.*,
+              rev.\`id\` AS rev_id, rev.\`fullName\` AS rev_fullName,
+              rev.\`avatarColor\` AS rev_avatarColor, rev.\`avatarUrl\` AS rev_avatarUrl,
+              i.\`id\` AS item_id, i.\`title\` AS item_title
+       FROM \`Review\` r
+       JOIN \`User\` rev ON rev.\`id\` = r.\`reviewerId\`
+       JOIN \`Item\` i ON i.\`id\` = r.\`itemId\`
+       WHERE r.\`reviewedUserId\` = ?
+       ORDER BY r.\`createdAt\` DESC
+       LIMIT 10`,
+      [user.id]
+    )
   ]);
+
+  const reviews = reviewsRes.rows.map((r) => ({
+    id: r.id,
+    borrowRequestId: r.borrowRequestId,
+    itemId: r.itemId,
+    reviewerId: r.reviewerId,
+    reviewedUserId: r.reviewedUserId,
+    rating: r.rating,
+    comment: r.comment,
+    createdAt: r.createdAt,
+    reviewer: {
+      id: r.rev_id,
+      fullName: r.rev_fullName,
+      avatarColor: r.rev_avatarColor,
+      avatarUrl: r.rev_avatarUrl
+    },
+    item: {
+      id: r.item_id,
+      title: r.item_title
+    }
+  }));
 
   return {
     user: sanitizeUser(user),
     stats: {
-      itemsListed,
-      itemsBorrowed,
-      itemsLent,
-      reviewsReceived: user.reviewCount || reviews.length
+      itemsListed: Number(itemsListedRes.rows[0]?.count || 0),
+      itemsBorrowed: Number(itemsBorrowedRes.rows[0]?.count || 0),
+      itemsLent: Number(itemsLentRes.rows[0]?.count || 0),
+      reviewsReceived: Number(user.reviewCount || reviews.length)
     },
     reviews
   };
@@ -69,8 +85,11 @@ async function updateMyProfile(currentUser, input, avatarFile = null) {
   const normalizedStudentId = input.studentId.trim();
 
   if (normalizedEmail !== currentUser.email) {
-    const emailOwner = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (emailOwner && emailOwner.id !== currentUser.id) {
+    const emailRes = await db.query(
+      `SELECT \`id\` FROM \`User\` WHERE \`email\` = ? LIMIT 1`,
+      [normalizedEmail]
+    );
+    if (emailRes.rows.length && emailRes.rows[0].id !== currentUser.id) {
       throw new AppError("This email is already used by another account.", 409, [
         { field: "email", message: "This email is already used by another account." }
       ]);
@@ -78,8 +97,11 @@ async function updateMyProfile(currentUser, input, avatarFile = null) {
   }
 
   if (normalizedStudentId !== currentUser.studentId) {
-    const sidOwner = await prisma.user.findUnique({ where: { studentId: normalizedStudentId } });
-    if (sidOwner && sidOwner.id !== currentUser.id) {
+    const sidRes = await db.query(
+      `SELECT \`id\` FROM \`User\` WHERE \`studentId\` = ? LIMIT 1`,
+      [normalizedStudentId]
+    );
+    if (sidRes.rows.length && sidRes.rows[0].id !== currentUser.id) {
       throw new AppError("This Student ID is already used by another account.", 409, [
         { field: "studentId", message: "This Student ID is already used by another account." }
       ]);
@@ -96,33 +118,49 @@ async function updateMyProfile(currentUser, input, avatarFile = null) {
     nextAvatarUrl = saved.url;
   }
 
-  const updated = await prisma.user.update({
-    where: { id: currentUser.id },
-    data: {
-      fullName: input.fullName,
-      email: normalizedEmail,
-      studentId: normalizedStudentId,
-      college: input.college,
-      department: input.department,
-      year: input.year,
-      mobile: input.mobile,
-      state: input.state || currentUser.state,
-      district: input.district || currentUser.district,
-      city: input.city || currentUser.city,
-      avatarColor: input.avatarColor || currentUser.avatarColor,
-      avatarUrl: nextAvatarUrl
-    }
-  });
+  await db.query(
+    `UPDATE \`User\`
+     SET \`fullName\` = ?,
+         \`email\` = ?,
+         \`studentId\` = ?,
+         \`college\` = ?,
+         \`department\` = ?,
+         \`year\` = ?,
+         \`mobile\` = ?,
+         \`state\` = ?,
+         \`district\` = ?,
+         \`city\` = ?,
+         \`avatarColor\` = ?,
+         \`avatarUrl\` = ?,
+         \`updatedAt\` = CURRENT_TIMESTAMP(3)
+     WHERE \`id\` = ?`,
+    [
+      input.fullName,
+      normalizedEmail,
+      normalizedStudentId,
+      input.college,
+      input.department,
+      input.year,
+      input.mobile,
+      input.state || currentUser.state,
+      input.district || currentUser.district,
+      input.city || currentUser.city,
+      input.avatarColor || currentUser.avatarColor,
+      nextAvatarUrl,
+      currentUser.id
+    ]
+  );
+
+  const { rows } = await db.query(`SELECT * FROM \`User\` WHERE \`id\` = ? LIMIT 1`, [currentUser.id]);
 
   if (avatarFile && currentUser.avatarUrl && currentUser.avatarUrl.startsWith("/uploads/")) {
     storage.deleteFile(currentUser.avatarUrl).catch(() => {});
   }
 
-  return { user: sanitizeUser(updated) };
+  return { user: sanitizeUser(rows[0]) };
 }
 
 module.exports = {
   getUserProfile,
   updateMyProfile
 };
-
