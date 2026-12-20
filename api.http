@@ -1,0 +1,65 @@
+@baseUrl = http://localhost:5050/api/v1
+
+### Health Check
+GET {{baseUrl}}/health
+
+### Login as Demo Student
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "demo@borrowbox.edu",
+  "password": "Demo@123",
+  "rememberMe": true
+}
+
+### Get Current User
+GET {{baseUrl}}/auth/me
+
+### Browse All Items
+GET {{baseUrl}}/items?scope=all&page=1&limit=9&sort=latest
+
+### Get Item Details
+GET {{baseUrl}}/items/item_001
+
+### Create Borrow Request
+POST {{baseUrl}}/borrowings
+Content-Type: application/json
+
+{
+  "itemId": "item_001",
+  "startDate": "2026-12-21",
+  "expectedReturnDate": "2026-12-24",
+  "message": "Need for statistics exam."
+}
+
+### Get Public Stats
+GET {{baseUrl}}/stats/public
+
+### Get Dashboard Stats
+GET {{baseUrl}}/stats/dashboard
+
+### Get Sustainability Impact Stats
+GET {{baseUrl}}/stats/impact
+
+### Get Notifications
+GET {{baseUrl}}/notifications
+
+### Login as Admin
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@borrowbox.edu",
+  "password": "Admin@123"
+}
+
+### Admin Stats
+GET {{baseUrl}}/admin/stats
+
+### Admin Users
+GET {{baseUrl}}/admin/users
+
+### Admin Run Overdue Check
+POST {{baseUrl}}/admin/jobs/overdue
+

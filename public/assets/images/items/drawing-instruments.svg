@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" role="img" aria-labelledby="title desc">
+  <title id="title">Drawing instruments</title>
+  <desc id="desc">Illustration of drawing instruments including compass, ruler and pencil.</desc>
+  <rect width="800" height="600" fill="#FFF7ED"/>
+  <rect x="150" y="420" width="500" height="42" rx="12" fill="#F59E0B" transform="rotate(-8 400 440)"/>
+  <rect x="590" y="180" width="42" height="300" rx="12" fill="#3B82F6" transform="rotate(24 610 330)"/>
+  <g transform="translate(330 170) rotate(-12)">
+    <circle cx="0" cy="0" r="95" fill="none" stroke="#142B4A" stroke-width="18"/>
+    <path d="M0 0L120 120M0 0L-120 120" stroke="#142B4A" stroke-width="18" stroke-linecap="round"/>
+    <circle cx="0" cy="0" r="24" fill="#F59E0B"/>
+    <path d="M-120 120l-35 70 55-20z" fill="#64748B"/>
+    <path d="M120 120l35 70-55-20z" fill="#64748B"/>
+  </g>
+  <path d="M180 500c80-80 180-80 260 0" fill="none" stroke="#16A34A" stroke-width="14" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,92 @@
+/* ==========================================================================
+   BorrowBox – Marketplace and Dashboard Page Components
+   Filters, item details, review stars and responsive page helpers.
+   ========================================================================== */
+
+.filter-panel {
+  background: #fff;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-radius);
+  box-shadow: var(--bb-shadow-soft);
+  padding: 18px;
+}
+
+.filter-panel .form-label {
+  font-size: 0.82rem;
+  color: var(--bb-muted);
+  margin-bottom: 6px;
+}
+
+.filter-panel .form-select,
+.filter-panel .form-control {
+  min-height: 44px;
+  border-radius: 12px;
+}
+
+.item-detail-hero {
+  border-radius: var(--bb-radius);
+  overflow: hidden;
+  border: 1px solid var(--bb-border);
+  background: #fff;
+  box-shadow: var(--bb-shadow-soft);
+}
+
+.rating-input .btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+}
+
+.rating-input .btn i {
+  font-size: 1.1rem;
+}
+
+.table > :not(caption) > * > * {
+  padding: 14px 16px;
+  vertical-align: middle;
+}
+
+.timeline-item {
+  position: relative;
+  padding-left: 28px;
+  padding-bottom: 22px;
+  border-left: 2px solid #DCE7F5;
+}
+
+.timeline-item::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--bb-blue);
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 2px var(--bb-blue);
+}
+
+.timeline-item:last-child {
+  border-left-color: transparent;
+  padding-bottom: 0;
+}
+
+.empty-state {
+  padding: 56px 24px;
+  text-align: center;
+}
+
+.empty-state i {
+  font-size: 3.5rem;
+  color: #CBD5E1;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 991.98px) {
+  .filter-panel {
+    position: static !important;
+  }
+}

@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BorrowBox – Share More, Buy Less</title>
+  <meta name="description" content="BorrowBox is a college-focused item borrowing and sharing platform. Share useful items, reduce waste and help your campus community grow.">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700;800&display=swap" rel="stylesheet">
+
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- ===================== Navigation ===================== -->
+  <nav class="navbar navbar-expand-lg bb-navbar fixed-top">
+    <div class="container">
+      <a class="brand" href="index.html" aria-label="BorrowBox home">
+        <span class="brand-icon"><i class="bi bi-box-seam"></i></span>
+        <span>Borrow<span class="text-primary-bb">Box</span></span>
+      </a>
+
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavbar" aria-controls="mainNavbar" aria-expanded="false" aria-label="Toggle navigation">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+
+      <div class="collapse navbar-collapse" id="mainNavbar">
+        <ul class="navbar-nav mx-auto mb-2 mb-lg-0">
+          <li class="nav-item"><a class="nav-link active" href="index.html">Home</a></li>
+          <li class="nav-item"><a class="nav-link" href="browse.html">Browse Items</a></li>
+          <li class="nav-item"><a class="nav-link" href="#how-it-works">How It Works</a></li>
+          <li class="nav-item"><a class="nav-link" href="#about">About Us</a></li>
+        </ul>
+        <div class="d-flex align-items-center gap-2" data-auth-nav>
+          <a class="btn btn-bb-dark btn-sm" href="login.html">Login</a>
+          <a class="btn btn-bb-primary btn-sm" href="register.html">Sign Up</a>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <!-- ===================== Hero ===================== -->
+  <header class="hero">
+    <div class="container">
+      <div class="row align-items-center g-5">
+        <div class="col-lg-6 hero-copy">
+          <div class="hero-badge">
+            <i class="bi bi-stars"></i>
+            Campus sharing, simplified
+          </div>
+          <h1 class="hero-title">
+            Borrow What You Need.<br>
+            <span class="text-primary-bb">Share What You Have.</span>
+          </h1>
+          <p class="hero-text">
+            Connect with your college community, borrow useful items and make sharing a habit. BorrowBox helps students save money, reduce waste and support one another.
+          </p>
+          <div class="hero-actions">
+            <a href="browse.html" class="btn btn-bb-primary btn-lg">
+              <i class="bi bi-search me-2"></i>Explore Items
+            </a>
+            <a href="register.html" class="btn btn-bb-dark btn-lg">
+              <i class="bi bi-plus-circle me-2"></i>Start Sharing
+            </a>
+          </div>
+
+          <div class="d-flex flex-wrap gap-3 mt-4">
+            <div class="d-flex align-items-center gap-2 text-muted">
+              <i class="bi bi-shield-check text-primary-bb"></i>
+              <span>Trusted campus community</span>
+            </div>
+            <div class="d-flex align-items-center gap-2 text-muted">
+              <i class="bi bi-recycle text-primary-bb"></i>
+              <span>Sustainable by design</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-6 hero-visual">
+          <img src="assets/images/hero.svg" alt="Illustration of students sharing books, laptops and useful college items" class="img-fluid rounded-4 shadow-bb">
+
+          <div class="hero-card hero-card-1">
+            <div class="hero-card-icon bg-primary"><i class="bi bi-book"></i></div>
+            <div>
+              <div class="hero-card-title">Engineering Math Book</div>
+              <div class="hero-card-subtitle">Available nearby</div>
+            </div>
+          </div>
+
+          <div class="hero-card hero-card-2">
+            <div class="hero-card-icon bg-success"><i class="bi bi-laptop"></i></div>
+            <div>
+              <div class="hero-card-title">Laptop</div>
+              <div class="hero-card-subtitle">Borrow for 3 days</div>
+            </div>
+          </div>
+
+          <div class="hero-card hero-card-3">
+            <div class="hero-card-icon bg-warning"><i class="bi bi-arrow-left-right"></i></div>
+            <div>
+              <div class="hero-card-title">Return on time</div>
+              <div class="hero-card-subtitle">Keep sharing alive</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================== How It Works ===================== -->
+  <section class="section" id="how-it-works">
+    <div class="container">
+      <div class="text-center mx-auto" style="max-width: 720px;">
+        <div class="eyebrow justify-content-center"><i class="bi bi-diagram-3"></i> Simple process</div>
+        <h2 class="section-title">How BorrowBox Works</h2>
+        <p class="section-subtitle">Three easy steps to borrow what you need and share what you no longer use.</p>
+      </div>
+
+      <div class="row g-4 mt-2">
+        <div class="col-md-4">
+          <div class="bb-card step-card">
+            <div class="step-number">1</div>
+            <h3>Explore</h3>
+            <p>Find books, electronics, sports equipment and academic tools available in your college community.</p>
+          </div>
+        </div>
+        <div class="col-md-4">
+          <div class="bb-card step-card">
+            <div class="step-number">2</div>
+            <h3>Borrow</h3>
+            <p>Send a borrowing request to the owner, agree on dates and pick up the item safely.</p>
+          </div>
+        </div>
+        <div class="col-md-4">
+          <div class="bb-card step-card">
+            <div class="step-number">3</div>
+            <h3>Return</h3>
+            <p>Return the item on time and help someone else benefit from the same resource.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== Categories ===================== -->
+  <section class="section section-soft">
+    <div class="container">
+      <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-end gap-3 mb-5">
+        <div>
+          <div class="eyebrow"><i class="bi bi-grid"></i> Browse categories</div>
+          <h2 class="section-title mb-0">Popular Categories</h2>
+        </div>
+        <a href="browse.html" class="btn btn-bb-dark">View all items <i class="bi bi-arrow-right ms-1"></i></a>
+      </div>
+
+      <div class="row g-4" id="categoryGrid"></div>
+    </div>
+  </section>
+
+  <!-- ===================== Featured Items ===================== -->
+  <section class="section" id="featured">
+    <div class="container">
+      <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-end gap-3 mb-5">
+        <div>
+          <div class="eyebrow"><i class="bi bi-lightning-charge"></i> Freshly shared</div>
+          <h2 class="section-title mb-0">Featured Items</h2>
+          <p class="section-subtitle mt-2 mb-0">Discover useful items shared by students near you.</p>
+        </div>
+        <a href="browse.html" class="btn btn-bb-primary">Browse marketplace</a>
+      </div>
+
+      <div class="row g-4" id="featuredItems"></div>
+    </div>
+  </section>
+
+  <!-- ===================== Sustainability ===================== -->
+  <section class="section section-dark" id="about">
+    <div class="container">
+      <div class="row align-items-center g-5">
+        <div class="col-lg-6">
+          <div class="eyebrow" style="color:#93C5FD;"><i class="bi bi-recycle"></i> Sustainability</div>
+          <h2 class="section-title">Small Actions. Bigger Impact.</h2>
+          <p class="section-subtitle">
+            Every borrowed item is one less unnecessary purchase. BorrowBox encourages responsible consumption by helping students share resources that are only needed for a short time.
+          </p>
+
+          <div class="impact-point mt-4">
+            <div class="impact-icon"><i class="bi bi-cash-coin"></i></div>
+            <div>
+              <h4>Save money</h4>
+              <p>Borrow instead of buying items that may only be useful for one semester or one project.</p>
+            </div>
+          </div>
+
+          <div class="impact-point">
+            <div class="impact-icon"><i class="bi bi-box-arrow-in-down"></i></div>
+            <div>
+              <h4>Reduce clutter</h4>
+              <p>Give idle items a purpose and keep campus spaces cleaner and more organized.</p>
+            </div>
+          </div>
+
+          <div class="impact-point">
+            <div class="impact-icon"><i class="bi bi-people"></i></div>
+            <div>
+              <h4>Build community</h4>
+              <p>Sharing creates trust, collaboration and stronger connections between students.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-6">
+          <div class="row g-3">
+            <div class="col-6">
+              <div class="stat-card">
+                <div class="stat-icon"><i class="bi bi-box-seam"></i></div>
+                <div class="stat-value" id="statItemsShared">1,250+</div>
+                <div class="stat-label">Items Shared</div>
+              </div>
+            </div>
+            <div class="col-6">
+              <div class="stat-card">
+                <div class="stat-icon"><i class="bi bi-people-fill"></i></div>
+                <div class="stat-value" id="statActiveStudents">3,800+</div>
+                <div class="stat-label">Active Students</div>
+              </div>
+            </div>
+            <div class="col-6">
+              <div class="stat-card">
+                <div class="stat-icon"><i class="bi bi-arrow-left-right"></i></div>
+                <div class="stat-value" id="statBorrowings">5,600+</div>
+                <div class="stat-label">Successful Borrowings</div>
+              </div>
+            </div>
+            <div class="col-6">
+              <div class="stat-card">
+                <div class="stat-icon"><i class="bi bi-check2-circle"></i></div>
+                <div class="stat-value" id="statReturned">98%</div>
+                <div class="stat-label">Items Returned</div>
+              </div>
+            </div>
+          </div>
+          <div class="alert alert-light border-0 mt-3" role="note">
+            <i class="bi bi-info-circle me-2 text-primary-bb"></i>
+            Live platform statistics updated from active BorrowBox campus sharing.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== CTA ===================== -->
+  <section class="section">
+    <div class="container">
+      <div class="bb-card p-4 p-lg-5 text-center shadow-bb" style="background: linear-gradient(135deg, #142B4A, #234B75); color:#fff;">
+        <h2 class="fw-bold mb-3">Ready to share more and buy less?</h2>
+        <p class="mb-4" style="color: rgba(255,255,255,0.82);">Join your college community on BorrowBox and start lending or borrowing useful items today.</p>
+        <div class="d-flex flex-wrap justify-content-center gap-3">
+          <a href="register.html" class="btn btn-bb-light btn-lg">Create free account</a>
+          <a href="login.html" class="btn btn-bb-outline btn-lg">Login</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== Footer ===================== -->
+  <footer class="bb-footer">
+    <div class="container">
+      <div class="row g-4">
+        <div class="col-lg-4 col-md-6">
+          <div class="footer-brand">
+            <i class="bi bi-box-seam me-2"></i>BorrowBox
+          </div>
+          <p>
+            BorrowBox is a college-focused platform that helps students share useful items, reduce unnecessary purchases and build a stronger campus community.
+          </p>
+          <div class="mt-3">
+            <a class="social-btn" href="https://www.linkedin.com/" target="_blank" rel="noopener" aria-label="BorrowBox on LinkedIn"><i class="bi bi-linkedin"></i></a>
+            <a class="social-btn" href="https://www.instagram.com/" target="_blank" rel="noopener" aria-label="BorrowBox on Instagram"><i class="bi bi-instagram"></i></a>
+            <a class="social-btn" href="https://www.facebook.com/" target="_blank" rel="noopener" aria-label="BorrowBox on Facebook"><i class="bi bi-facebook"></i></a>
+            <a class="social-btn" href="https://twitter.com/" target="_blank" rel="noopener" aria-label="BorrowBox on X"><i class="bi bi-twitter-x"></i></a>
+          </div>
+        </div>
+
+        <div class="col-lg-2 col-md-6">
+          <h5 class="footer-title">Quick Links</h5>
+          <a class="footer-link" href="index.html">Home</a>
+          <a class="footer-link" href="browse.html">Browse Items</a>
+          <a class="footer-link" href="register.html">Sign Up</a>
+          <a class="footer-link" href="login.html">Login</a>
+          <a class="footer-link" href="dashboard.html">Dashboard</a>
+        </div>
+
+        <div class="col-lg-3 col-md-6">
+          <h5 class="footer-title">Contact</h5>
+          <p class="mb-2"><i class="bi bi-envelope me-2"></i>support@borrowbox.edu</p>
+          <p class="mb-2"><i class="bi bi-telephone me-2"></i>+91 98765 43210</p>
+          <p class="mb-0"><i class="bi bi-geo-alt me-2"></i>Student Activity Center, Demo Institute of Technology</p>
+        </div>
+
+        <div class="col-lg-3 col-md-6">
+          <h5 class="footer-title">Legal</h5>
+          <a class="footer-link" href="#" data-demo-only-link>Privacy Policy</a>
+          <a class="footer-link" href="#" data-demo-only-link>Terms and Conditions</a>
+          <a class="footer-link" href="#" data-demo-only-link>Refund / Return Policy</a>
+          <a class="footer-link" href="mailto:support@borrowbox.edu">Report an Issue</a>
+        </div>
+      </div>
+
+      <div class="footer-bottom d-flex flex-column flex-md-row justify-content-between align-items-center gap-2">
+        <div>© <span id="currentYear">2026</span> BorrowBox. Demo frontend project for MCA mini-project presentation.</div>
+        <div>Share More. Buy Less. Help Your Campus Grow.</div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

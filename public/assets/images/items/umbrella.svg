@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" role="img" aria-labelledby="title desc">
+  <title id="title">Umbrella</title>
+  <desc id="desc">Illustration of an umbrella.</desc>
+  <rect width="800" height="600" fill="#EFF6FF"/>
+  <path d="M180 300c0-125 105-210 220-210s220 85 220 210c-35-35-70-35-110 0-35-45-75-45-110 0-35-45-75-45-110 0-40-35-75-35-110 0z" fill="#3B82F6"/>
+  <path d="M400 90v210" stroke="#142B4A" stroke-width="18" stroke-linecap="round"/>
+  <path d="M400 300v180c0 45 70 45 70 0" fill="none" stroke="#142B4A" stroke-width="20" stroke-linecap="round"/>
+  <path d="M250 300c35-35 70-35 110 0M440 300c35-35 70-35 110 0" fill="none" stroke="#BFDBFE" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="400" cy="90" r="22" fill="#F59E0B"/>
+</svg>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" role="img" aria-labelledby="title desc">
+  <title id="title">Scientific calculator</title>
+  <desc id="desc">Illustration of a scientific calculator.</desc>
+  <rect width="800" height="600" fill="#EEF4FB"/>
+  <ellipse cx="400" cy="500" rx="220" ry="35" fill="#CBD5E1" opacity="0.55"/>
+  <rect x="245" y="120" width="310" height="390" rx="38" fill="#142B4A"/>
+  <rect x="280" y="160" width="240" height="105" rx="18" fill="#EAF2FF"/>
+  <text x="400" y="232" text-anchor="middle" font-family="Arial, sans-serif" font-size="48" font-weight="700" fill="#142B4A">fx-991</text>
+  <g fill="#3B82F6">
+    <rect x="280" y="300" width="48" height="48" rx="12"/><rect x="344" y="300" width="48" height="48" rx="12"/><rect x="408" y="300" width="48" height="48" rx="12"/><rect x="472" y="300" width="48" height="48" rx="12"/>
+    <rect x="280" y="364" width="48" height="48" rx="12"/><rect x="344" y="364" width="48" height="48" rx="12"/><rect x="408" y="364" width="48" height="48" rx="12"/><rect x="472" y="364" width="48" height="48" rx="12"/>
+    <rect x="280" y="428" width="48" height="48" rx="12"/><rect x="344" y="428" width="48" height="48" rx="12"/><rect x="408" y="428" width="48" height="48" rx="12"/><rect x="472" y="428" width="48" height="48" rx="12"/>
+  </g>
+  <g fill="#F59E0B">
+    <rect x="280" y="492" width="240" height="48" rx="14"/>
+  </g>
+</svg>

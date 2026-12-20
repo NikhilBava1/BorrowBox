@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" role="img" aria-labelledby="title desc">
+  <title id="title">Cricket bat</title>
+  <desc id="desc">Illustration of a cricket bat and ball.</desc>
+  <rect width="800" height="600" fill="#F8FAFC"/>
+  <g transform="rotate(-18 400 300)">
+    <path d="M330 110c70-35 150-20 190 35 35 48 28 120-8 165-45 55-125 75-190 45-55-25-82-85-72-145 7-42 32-75 80-100z" fill="#F59E0B"/>
+    <path d="M330 110c70-35 150-20 190 35 35 48 28 120-8 165-45 55-125 75-190 45-55-25-82-85-72-145 7-42 32-75 80-100z" fill="none" stroke="#B45309" stroke-width="12"/>
+    <rect x="345" y="390" width="105" height="150" rx="24" fill="#142B4A"/>
+    <rect x="365" y="410" width="65" height="18" rx="9" fill="#F59E0B"/>
+    <rect x="365" y="445" width="65" height="18" rx="9" fill="#F59E0B"/>
+    <rect x="365" y="480" width="65" height="18" rx="9" fill="#F59E0B"/>
+  </g>
+  <circle cx="590" cy="430" r="55" fill="#DC2626"/>
+  <path d="M560 410c20-18 55-18 75 0M555 435c25-15 65-15 90 0" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity="0.8"/>
+</svg>

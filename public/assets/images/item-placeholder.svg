@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" role="img" aria-labelledby="title desc">
+  <title id="title">BorrowBox item placeholder</title>
+  <desc id="desc">Generic placeholder illustration for a borrowed college item.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#EEF4FB"/>
+      <stop offset="1" stop-color="#E0F2FE"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#234B75"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <circle cx="650" cy="100" r="90" fill="#fff" opacity="0.65"/>
+  <circle cx="120" cy="480" r="120" fill="#fff" opacity="0.55"/>
+  <rect x="250" y="180" width="300" height="240" rx="30" fill="url(#box)"/>
+  <path d="M250 250h300v30H250z" fill="#fff" opacity="0.18"/>
+  <path d="M400 180l150 80v120l-150 80-150-80V260z" fill="#fff" opacity="0.12"/>
+  <circle cx="400" cy="300" r="58" fill="#fff"/>
+  <path d="M374 300l18 18 34-38" fill="none" stroke="#3B82F6" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="310" y="410" width="180" height="18" rx="9" fill="#142B4A" opacity="0.75"/>
+  <rect x="340" y="445" width="120" height="14" rx="7" fill="#64748B" opacity="0.55"/>
+</svg>

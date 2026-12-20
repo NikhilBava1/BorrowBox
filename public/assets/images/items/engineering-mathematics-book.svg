@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" role="img" aria-labelledby="title desc">
+  <title id="title">Engineering mathematics book</title>
+  <desc id="desc">Illustration of an engineering mathematics textbook.</desc>
+  <rect width="800" height="600" fill="#F8FAFC"/>
+  <rect x="245" y="130" width="310" height="390" rx="24" fill="#234B75"/>
+  <rect x="275" y="160" width="250" height="330" rx="18" fill="#3B82F6"/>
+  <path d="M525 160l45 35v330l-45 35z" fill="#1D4ED8"/>
+  <text x="400" y="270" text-anchor="middle" font-family="Georgia, serif" font-size="54" font-weight="700" fill="#fff">∑ π</text>
+  <text x="400" y="350" text-anchor="middle" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#DBEAFE">ENGINEERING</text>
+  <text x="400" y="392" text-anchor="middle" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#DBEAFE">MATHEMATICS</text>
+  <rect x="315" y="440" width="170" height="12" rx="6" fill="#BFDBFE"/>
+  <rect x="345" y="470" width="110" height="12" rx="6" fill="#93C5FD"/>
+</svg>

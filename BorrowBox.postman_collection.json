@@ -1,0 +1,146 @@
+{
+  "info": {
+    "name": "BorrowBox API v1",
+    "description": "Complete Postman collection for BorrowBox backend APIs",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5050/api/v1" },
+    { "key": "itemId", "value": "item_001" },
+    { "key": "borrowId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": { "method": "GET", "url": "{{baseUrl}}/health" }
+        },
+        {
+          "name": "Login Demo Student",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"demo@borrowbox.edu\",\n  \"password\": \"Demo@123\",\n  \"rememberMe\": true\n}"
+            },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        },
+        {
+          "name": "Login Admin",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@borrowbox.edu\",\n  \"password\": \"Admin@123\"\n}"
+            },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        },
+        {
+          "name": "Register Student",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Aarav Patel\",\n  \"studentId\": \"MCA2026099\",\n  \"email\": \"aarav.patel@college.edu\",\n  \"college\": \"Demo Institute of Technology\",\n  \"department\": \"Master of Computer Applications\",\n  \"year\": \"1st Year\",\n  \"mobile\": \"9876501234\",\n  \"state\": \"Maharashtra\",\n  \"district\": \"Pune\",\n  \"city\": \"Pune\",\n  \"password\": \"Password@123\",\n  \"confirmPassword\": \"Password@123\"\n}"
+            },
+            "url": "{{baseUrl}}/auth/register"
+          }
+        },
+        { "name": "Get Current User", "request": { "method": "GET", "url": "{{baseUrl}}/auth/me" } },
+        { "name": "Refresh Session", "request": { "method": "POST", "url": "{{baseUrl}}/auth/refresh" } },
+        { "name": "Logout", "request": { "method": "POST", "url": "{{baseUrl}}/auth/logout" } }
+      ]
+    },
+    {
+      "name": "Items",
+      "item": [
+        { "name": "Browse Items", "request": { "method": "GET", "url": "{{baseUrl}}/items?scope=all&page=1&limit=9" } },
+        { "name": "Featured Items", "request": { "method": "GET", "url": "{{baseUrl}}/items/featured?limit=6" } },
+        { "name": "My Listed Items", "request": { "method": "GET", "url": "{{baseUrl}}/items/mine" } },
+        { "name": "Item Details", "request": { "method": "GET", "url": "{{baseUrl}}/items/{{itemId}}" } }
+      ]
+    },
+    {
+      "name": "Borrowings",
+      "item": [
+        {
+          "name": "Create Borrow Request",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"itemId\": \"{{itemId}}\",\n  \"startDate\": \"2026-12-21\",\n  \"expectedReturnDate\": \"2026-12-24\",\n  \"message\": \"Need for exam prep.\"\n}"
+            },
+            "url": "{{baseUrl}}/borrowings"
+          }
+        },
+        { "name": "Incoming Requests", "request": { "method": "GET", "url": "{{baseUrl}}/borrowings/incoming" } },
+        { "name": "Outgoing Requests", "request": { "method": "GET", "url": "{{baseUrl}}/borrowings/outgoing" } },
+        { "name": "Returns Data", "request": { "method": "GET", "url": "{{baseUrl}}/borrowings/returns" } },
+        { "name": "History", "request": { "method": "GET", "url": "{{baseUrl}}/borrowings/history?filter=all" } },
+        { "name": "Timeline", "request": { "method": "GET", "url": "{{baseUrl}}/borrowings/{{borrowId}}/timeline" } },
+        { "name": "Approve", "request": { "method": "PATCH", "url": "{{baseUrl}}/borrowings/{{borrowId}}/approve" } },
+        { "name": "Confirm Pickup", "request": { "method": "PATCH", "url": "{{baseUrl}}/borrowings/{{borrowId}}/pickup" } },
+        {
+          "name": "Initiate Return",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"note\": \"Handed over at department desk.\"\n}" },
+            "url": "{{baseUrl}}/borrowings/{{borrowId}}/initiate-return"
+          }
+        },
+        {
+          "name": "Confirm Return",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"returnConditionNote\": \"Returned in good condition.\"\n}" },
+            "url": "{{baseUrl}}/borrowings/{{borrowId}}/confirm-return"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reviews, Notifications & Stats",
+      "item": [
+        { "name": "My Reviews", "request": { "method": "GET", "url": "{{baseUrl}}/reviews/mine" } },
+        {
+          "name": "Create Review",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"borrowRequestId\": \"{{borrowId}}\",\n  \"rating\": 5,\n  \"comment\": \"Great condition and easy handover!\"\n}"
+            },
+            "url": "{{baseUrl}}/reviews"
+          }
+        },
+        { "name": "List Notifications", "request": { "method": "GET", "url": "{{baseUrl}}/notifications" } },
+        { "name": "Mark All Notifications Read", "request": { "method": "PATCH", "url": "{{baseUrl}}/notifications/read-all" } },
+        { "name": "Public Stats", "request": { "method": "GET", "url": "{{baseUrl}}/stats/public" } },
+        { "name": "Dashboard Stats", "request": { "method": "GET", "url": "{{baseUrl}}/stats/dashboard" } },
+        { "name": "Impact Stats", "request": { "method": "GET", "url": "{{baseUrl}}/stats/impact" } }
+      ]
+    },
+    {
+      "name": "Admin",
+      "item": [
+        { "name": "Admin Stats", "request": { "method": "GET", "url": "{{baseUrl}}/admin/stats" } },
+        { "name": "List Users", "request": { "method": "GET", "url": "{{baseUrl}}/admin/users" } },
+        { "name": "List Items", "request": { "method": "GET", "url": "{{baseUrl}}/admin/items" } },
+        { "name": "Trigger Overdue Job", "request": { "method": "POST", "url": "{{baseUrl}}/admin/jobs/overdue" } }
+      ]
+    }
+  ]
+}
+
