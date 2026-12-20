@@ -73,12 +73,10 @@ BorrowBox/
    ```powershell
    Copy-Item .env.example .env
    ```
-   Update `DATABASE_URL` and JWT secrets inside `.env`.
-   - **XAMPP MySQL:** start MySQL in XAMPP Control Panel and set `DATABASE_URL=mysql://root:@localhost:3306/borrowbox`
-   - **Docker MySQL:**
-     ```powershell
-     docker run --name borrowbox-mysql -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=borrowbox -p 3306:3306 -d mysql:8
-     ```
+   Start MySQL (e.g., **MySQL** in XAMPP Control Panel or local MySQL Server) and set `DATABASE_URL` in `.env`:
+   ```env
+   DATABASE_URL=mysql://root:@localhost:3306/borrowbox
+   ```
 
 3. **Run SQL schema migration & seed**
    ```powershell
